@@ -4,7 +4,7 @@ import { normFeedItem } from './cardinfo';
 import { filterVideoList, prepareVideoList, searchVideoSources } from './net';
 import type { VideoSource } from './net';
 import { FILTER_WAIT_MS, immediateVerdict } from './video-filter';
-import { blockedLog, recordBlock } from './stats';
+import { blockedLog, recordBlock, recordHomeBlock } from './stats';
 import { CONFIG } from './config';
 import { logErr } from './logging';
 import { health } from './health';
@@ -16,8 +16,11 @@ import { isBilibiliHome } from './page';
 
 const pendingContainers = new Map<string, number>();
 const observedStates = new WeakMap<object, number>();
-export const isInitialStatePending = (card?: Element): boolean =>
-  [...pendingContainers].some(([selector, count]) => count > 0 && (!card || !!card.closest(selector)));
+export function isInitialStatePending(card?: Element): boolean {
+  if (!pendingContainers.size) return false;
+  for (const selector of pendingContainers.keys()) if (!card || card.closest(selector)) return true;
+  return false;
+}
 export const unwrapState = (value: any): any => value?.__v_isRef ? value.value : value;
 
 /** 首页会把 Ref 写回 __pinia，搜索页不会；统一取得挂载后的真实 store，不能 splice 脱钩的快照。 */
@@ -72,8 +75,10 @@ export function filterInitialState(state: any): number {
     health.initialItems += initialCount(sources);
   }
   const recorded = new Set<string>();
+  const home = isBilibiliHome();
   const record = (reason: string, info: ReturnType<typeof normFeedItem>) => {
     if (!info) return;
+    if (home) return recordHomeBlock(reason, info, 'NET');
     const key = info.bvid || info.uid + ':' + info.title;
     if (recorded.has(key)) return;
     recorded.add(key);

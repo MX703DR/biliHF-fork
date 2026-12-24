@@ -98,21 +98,31 @@ const isFilteredUrl = (url: string): boolean => isFeedUrl(url) || isCommentUrl(u
 /** 对已知视频数组同步过滤（首屏状态 / 同步 XHR）；metadata 尚未就绪的留给异步闸门。 */
 export function filterVideoList(arr: any[], norm: (it: any) => CardInfo | null = normFeedItem, record = (reason: string, info: CardInfo) => recordBlock(reason, info, 'NET')): number {
   if (!CONFIG.enabled || CONFIG.reviewMode) return 0;
-  let removed = 0;
-  for (let i = arr.length - 1; i >= 0; i--) {
+  // 只在首次命中后收集保留项。Pinia 响应式列表只提交一次，避免每删一项都搬动整个尾部。
+  let first = -1;
+  const kept: any[] = [];
+  for (let i = 0; i < arr.length; i++) {
+    const item = arr[i];
     try {
-      const info = norm(arr[i]);
-      if (!info) continue;
-      const verdict = dataVerdict(info.bvid, info.title, info.uid);
-      const reason = verdict ? verdict.reason : immediateVerdict(info)?.reason;
-      if (reason) {
-        record(reason, verdict?.info || info);
-        arr.splice(i, 1);
-        removed++;
+      const info = norm(item);
+      const verdict = info && (dataVerdict(info.bvid, info.title, info.uid) || immediateVerdict(info));
+      if (verdict?.reason) {
+        record(verdict.reason, verdict.info);
+        if (first < 0) first = i;
+        continue;
       }
     } catch (e) {
       log('拦截层 单项判定异常（已跳过）', e);
     }
+    if (first >= 0) kept.push(item);
+  }
+  if (first < 0) return 0;
+  const removed = arr.length - first - kept.length;
+  if (kept.length < 16384) arr.splice(first, arr.length - first, ...kept);
+  else {
+    // 超长列表避免超过引擎的调用参数上限。
+    for (let i = 0; i < kept.length; i++) arr[first + i] = kept[i];
+    arr.length -= removed;
   }
   return removed;
 }

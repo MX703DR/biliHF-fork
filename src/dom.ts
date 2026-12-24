@@ -2,14 +2,14 @@
 // 单卡处理有错误边界，异形卡不会中断整轮扫描。
 import { CONFIG } from './config';
 import { ATTR_API, ATTR_BLOCKED, PROCESSED, GUTTER_RECALC_MS } from './constants';
-import { cellOf, isUnsafeHideTarget, UNPROCESSED_CARD_SELECTOR, VIDEO_CARD_SELECTOR } from './page';
+import { cellOf, isBilibiliHome, isUnsafeHideTarget, UNPROCESSED_CARD_SELECTOR, VIDEO_CARD_SELECTOR } from './page';
 import { SWIPE_BANNER } from './selectors';
 import { extractCardInfo, cacheCardInfo, cachedCardInfo } from './cardinfo';
 import type { CardInfo } from './cardinfo';
 import { M, rebuildRules, ruleVersion } from './match/engine';
 import { dataVerdict, evaluateVideo, immediateVerdict } from './video-filter';
 import type { VideoVerdict } from './video-filter';
-import { recordBlock } from './stats';
+import { recordBlock, recordHomeBlock } from './stats';
 import { shadowRoots } from './shadow';
 import { scanComments } from './comments';
 import { addToList } from './rules';
@@ -20,7 +20,7 @@ import { hideEl, showEl } from './hide';
 import { toast } from './ui/toast';
 import { refreshPanelIfOpen } from './ui/hooks';
 import { refreshHomeGrid } from './home-grid';
-import { isRestoredHomeReviewCard, rememberHomeReviewCard, scheduleHomeReview } from './home-review';
+import { isRestoredHomeReviewCard, noteHomeReviewCard, rememberHomeReviewCard, scheduleHomeReview } from './home-review';
 
 const countedEls = new WeakMap<Element, string>(); // 节点复用为另一视频时仍要计数
 const recognizedCards = new WeakSet<HTMLElement>();
@@ -28,17 +28,27 @@ let recognizedCount = 0;
 const pendingCards = new WeakMap<HTMLElement, object>();
 const repairedReview = new WeakMap<HTMLElement, string>();
 const waitingVisuals = new WeakMap<HTMLElement, { value: string; priority: string }>();
-let domBatch: Array<{ result: Promise<VideoVerdict>; apply: (reason: string | null, info: CardInfo) => void; info: CardInfo }> = [];
+const hiddenCells = new WeakMap<HTMLElement, HTMLElement>();
+type ApplyVerdict = (reason: string | null, info: CardInfo) => void;
+interface Job<T> { result: T; apply: ApplyVerdict; info: CardInfo }
+let localBatch: Job<VideoVerdict>[] = [];
+let domBatch: Job<Promise<VideoVerdict>>[] = [];
 let batchQueued = false;
 
-function queueVerdict(result: Promise<VideoVerdict>, apply: (reason: string | null, info: CardInfo) => void, info: CardInfo): void {
-  domBatch.push({ result, apply, info });
+function queueVerdict(result: VideoVerdict | Promise<VideoVerdict>, apply: ApplyVerdict, info: CardInfo): void {
+  if ('reason' in result) localBatch.push({ result, apply, info });
+  else domBatch.push({ result, apply, info });
   if (batchQueued) return;
   batchQueued = true;
   queueMicrotask(() => {
     batchQueued = false;
-    const batch = domBatch;
+    const ready = localBatch, batch = domBatch;
+    localBatch = [];
     domBatch = [];
+    // 本地结果在绘制前合批提交，不写临时 visibility，也不跟着缺元数据的卡等到超时。
+    for (const job of ready) job.apply(job.result.reason, job.result.info);
+    if (ready.length) scheduleHomeReview(markCard);
+    if (!batch.length) return;
     Promise.all(batch.map((job) => job.result.catch(() => ({ reason: null, info: job.info })))).then((results) => {
       // 一轮新增节点的判定一起提交，不能逐张“放行后又被其它卡补位”。
       results.forEach((v, index) => batch[index].apply(v.reason, v.info));
@@ -61,20 +71,46 @@ function endWait(card: HTMLElement): void {
 }
 
 // 撤销 DOM 层对某卡的隐藏 / 审查标记（规则变更后重扫时调用）。
-function clearVisual(card: HTMLElement) {
+function revealCard(card: HTMLElement): void {
   showEl(card);
+  const cell = cellOf(card) as HTMLElement;
+  if (hiddenCells.get(cell) === card) {
+    hiddenCells.delete(cell);
+    showEl(cell);
+  }
+}
+
+// Vue 可能只替换内层视频，留下被隐藏的网格项。骨架没有标题，不会进入常规的放行分支。
+export function releaseReusedCell(target: Node): void {
+  for (let el = target as HTMLElement | null; el; el = el.parentElement) {
+    const owner = hiddenCells.get(el);
+    if (!owner) continue;
+    if (!el.contains(owner)) {
+      hiddenCells.delete(el);
+      showEl(el);
+    }
+    break;
+  }
+}
+
+function clearVisual(card: HTMLElement) {
+  if (!card.hasAttribute(ATTR_BLOCKED)) return;
+  revealCard(card);
   card.classList.remove('bfb-review');
   const t = card.querySelector(':scope > .bfb-tag');
   if (t) t.remove();
   card.removeAttribute(ATTR_BLOCKED);
-  const cell = cellOf(card) as HTMLElement;
-  if (cell !== card) showEl(cell);
 }
 
 // 审查模式：不隐藏，给卡片打醒目标记 + 原因 + 就地「放行」按钮，便于核对防误伤。
+const reviewKeys = new WeakMap<HTMLElement, string>();
 function markCard(card: HTMLElement, reason: string, info: CardInfo) {
-  card.classList.add('bfb-review');
-  if (card.querySelector(':scope > .bfb-tag')) return;
+  if (!card.classList.contains('bfb-review')) card.classList.add('bfb-review');
+  const key = JSON.stringify([reason, info.bvid, info.uid, info.up, info.title]);
+  const old = card.querySelector(':scope > .bfb-tag');
+  if (old && reviewKeys.get(card) === key) return;
+  old?.remove();
+  reviewKeys.set(card, key);
   const tag = document.createElement('div');
   tag.className = 'bfb-tag';
   const rs = document.createElement('span');
@@ -163,17 +199,23 @@ function fixParityGutter(box: Element | null): void {
 
 export function blockVideo(card: HTMLElement, reason: string, info: CardInfo): void {
   if (CONFIG.reviewMode) {
+    revealCard(card);
     markCard(card, reason, info);
   } else {
     rememberHomeReviewCard(card, info);
     // 隐藏统一走 hide.ts：文档级 class 到不了影子树（评论宿主、界面替换类扩展的卡片都在里面），
     // 而直接 removeProperty 恢复会删掉站点自己的 display。详见该文件。
     const cell = cellOf(card) as HTMLElement;
-    if (!isUnsafeHideTarget(cell)) hideEl(cell);
+    if (cell !== card && !isUnsafeHideTarget(cell)) {
+      hiddenCells.set(cell, card);
+      hideEl(cell);
+    }
     hideEl(card);
-    fixParityGutter(cell.parentElement);
+    // 首页原生网格由 CSS grid 自动补位，禁止在写 display 之后同步测量间距。
+    if (!isBilibiliHome()) fixParityGutter(cell.parentElement);
   }
-  card.setAttribute(ATTR_BLOCKED, '1'); // 供「批量拉黑」扫描
+  if (!card.hasAttribute(ATTR_BLOCKED)) card.setAttribute(ATTR_BLOCKED, '1'); // 供「批量拉黑」扫描
+  if (isBilibiliHome()) return recordHomeBlock(reason, info, 'DOM');
   const key = info.bvid || info.uid + ':' + info.title;
   if (countedEls.get(card) === key) return;
   countedEls.set(card, key);
@@ -181,10 +223,10 @@ export function blockVideo(card: HTMLElement, reason: string, info: CardInfo): v
 }
 
 // 单卡处理用错误边界包裹：异形卡导致 extractCardInfo/matchRule 抛错时，只跳过这一张、不中断整轮扫描。
-const processCard = safe('processCard', function (card: HTMLElement, fresh = false) {
+const processCard = safe('processCard', function (card: HTMLElement, fresh = false, extracted?: CardInfo) {
   if (!CONFIG.enabled || isRestoredHomeReviewCard(card)) return;
   if (isInitialStatePending(card)) return;
-  let info = extractCardInfo(card, M.needUid);
+  let info = extracted ?? extractCardInfo(card, M.needUid);
   if (!info.title && !info.up && !info.isLive) {
     // Vue 会把已屏蔽的视频节点复用成加载骨架；撤销本插件的隐藏，不能把旧状态带到新一轮占位。
     if (card.hasAttribute(PROCESSED) || pendingCards.has(card)) {
@@ -199,6 +241,7 @@ const processCard = safe('processCard', function (card: HTMLElement, fresh = fal
     return;
   }
   if (card.closest(SWIPE_BANNER)) return;
+  if (CONFIG.reviewMode && info.bvid) noteHomeReviewCard(card, info.bvid);
   if (!recognizedCards.has(card)) {
     recognizedCards.add(card);
     health.cardsSeen = Math.max(health.cardsSeen, ++recognizedCount);
@@ -213,7 +256,7 @@ const processCard = safe('processCard', function (card: HTMLElement, fresh = fal
   const token = {};
   pendingCards.set(card, token);
   const version = ruleVersion;
-  const apply = (reason: string | null, complete: CardInfo) => {
+  const apply = safe('applyVerdict', (reason: string | null, complete: CardInfo) => {
     if (pendingCards.get(card) !== token || version !== ruleVersion) return;
     pendingCards.delete(card);
     if (!card.isConnected) {
@@ -222,21 +265,19 @@ const processCard = safe('processCard', function (card: HTMLElement, fresh = fal
       return;
     }
     cacheCardInfo(card, complete);
+    endWait(card);
     if (reason && CONFIG.enabled) {
-      if (CONFIG.reviewMode) clearVisual(card);
-      else {
+      if (!CONFIG.reviewMode && card.classList.contains('bfb-review')) {
         card.classList.remove('bfb-review');
         card.querySelector(':scope > .bfb-tag')?.remove();
       }
       blockVideo(card, reason, complete);
     } else clearVisual(card);
-    endWait(card);
-  };
+  });
   const known = dataVerdict(info.bvid, info.title, info.uid) || immediateVerdict(info);
   if (known) {
     if (displayed && known.reason && !CONFIG.reviewMode) rememberHomeReviewCard(card, info);
-    if (!displayed && !CONFIG.reviewMode) waitForVerdict(card);
-    queueVerdict(Promise.resolve(known), apply, info);
+    queueVerdict(known, apply, info);
     return;
   }
   // 新卡尚未绘制时留住格子、不显示内容；一批网络卡根本不会走到这里。
@@ -247,18 +288,22 @@ const processCard = safe('processCard', function (card: HTMLElement, fresh = fal
 });
 
 /** 新增 / 复用节点的窄扫描，MutationObserver 微任务内完成，避免稳态 250ms 扫描前先闪出来。 */
-export function scanAddedNode(node: Node): void {
-  if (!CONFIG.enabled || node.nodeType !== 1) return;
+export function scanAddedNode(node: Node): boolean {
+  if (!CONFIG.enabled || node.nodeType !== 1 || !node.isConnected) return false;
   const el = node as Element;
-  if (el.matches(VIDEO_CARD_SELECTOR) && !el.hasAttribute(PROCESSED)) processCard(el as HTMLElement);
-  for (const card of el.querySelectorAll<HTMLElement>(UNPROCESSED_CARD_SELECTOR)) processCard(card);
+  const self = el.matches(VIDEO_CARD_SELECTOR) && !el.hasAttribute(PROCESSED);
+  if (self) processCard(el as HTMLElement);
+  if (!el.firstElementChild) return self;
+  const cards = el.querySelectorAll<HTMLElement>(UNPROCESSED_CARD_SELECTOR);
+  for (const card of cards) processCard(card);
+  return self || cards.length > 0;
 }
 
 export function inspectChangedCard(node: Node, seen?: Set<HTMLElement>): void {
   if (!CONFIG.enabled) return;
   const el = node.nodeType === 1 ? node as Element : node.parentElement;
   const card = el?.closest<HTMLElement>(VIDEO_CARD_SELECTOR);
-  if (!card || card.closest('#bfb-panel, .bfb-tag')) return;
+  if (!card || isRestoredHomeReviewCard(card) || card.closest('#bfb-panel, .bfb-tag')) return;
   if (seen?.has(card)) return;
   seen?.add(card);
   const old = cachedCardInfo(card);
@@ -275,8 +320,14 @@ export function inspectChangedCard(node: Node, seen?: Set<HTMLElement>): void {
     }
   }
   const info = extractCardInfo(card, M.needUid);
-  if (!info.title && !info.up && !info.isLive) { processCard(card, true); return; }
-  if (info.title && (info.bvid !== old.bvid || info.title !== old.title || info.up !== old.up)) processCard(card, true);
+  if (!info.title && !info.up && !info.isLive) {
+    if (card.hasAttribute(PROCESSED)) processCard(card, true, info);
+    return;
+  }
+  if (info.bvid !== old.bvid || info.title !== old.title || info.up !== old.up ||
+      (info.uid && info.uid !== old.uid) || info.isLive !== old.isLive || info.isAd !== old.isAd) {
+    processCard(card, true, info);
+  }
 }
 
 // 跨主文档与所有存活 shadow root 的查询。

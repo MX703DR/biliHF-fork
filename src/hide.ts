@@ -16,17 +16,19 @@ export function hideEl(el: HTMLElement): void {
   if (!h.__bfbDisp) {
     h.__bfbDisp = { value: h.style.getPropertyValue('display'), priority: h.style.getPropertyPriority('display') };
   }
-  h.style.setProperty('display', 'none', 'important');
+  if (h.style.getPropertyValue('display') !== 'none' || h.style.getPropertyPriority('display') !== 'important') {
+    h.style.setProperty('display', 'none', 'important');
+  }
 }
 
 export function showEl(el: HTMLElement): void {
   const h = el as Hidable;
   const saved = h.__bfbDisp;
-  h.__bfbDisp = null;
   if (!saved) {
     // 没存档 = 我们没藏过它。此时若内联上有 display 那是站点自己的，不能动。
     return;
   }
+  h.__bfbDisp = null;
   if (saved.value) h.style.setProperty('display', saved.value, saved.priority);
   else h.style.removeProperty('display');
 }

@@ -3,6 +3,7 @@
 import { CONFIG, scheduleStatsSave } from './config';
 import { log } from './logging';
 import { BLOCKED_LOG_MAX } from './constants';
+import type { CardInfo } from './cardinfo';
 
 export interface BlockedEntry {
   title: string;
@@ -22,6 +23,18 @@ export const blockedLog: BlockedEntry[] = [];
 export let sessionBlocked = 0;
 export function setSessionBlocked(n: number): void {
   sessionBlocked = n;
+  if (!n) resetHomeCounts();
+}
+
+// 同批推荐的同一视频可能经 SSR、Vue 和 DOM 多次出现，切换审查或修改规则不算新曝光。
+const homeCounts = new Set<string>();
+export function resetHomeCounts(): void { homeCounts.clear(); }
+export function recordHomeBlock(reason: string, info: CardInfo, src: 'DOM' | 'NET'): void {
+  const key = info.bvid || info.uid + ':' + info.title;
+  if (homeCounts.has(key)) return;
+  homeCounts.add(key);
+  if (homeCounts.size > 2000) homeCounts.delete(homeCounts.values().next().value!);
+  recordBlock(reason, info, src);
 }
 
 // 原因字符串的形态是 `维度` 或 `维度:具体规则`（如 `关键词:原神`、`UP主:某某`）。

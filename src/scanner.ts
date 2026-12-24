@@ -4,11 +4,12 @@
 // 已知 SSR 首屏由 initial-data 的有界闸门处理；本层只兜底未知/复用的 DOM 节点。
 // 新卡先判定再绘制，已显示卡只在规则变化时重判，不先全体显示再隐藏。
 
-import { scanAll, scanAddedNode, inspectChangedCard } from './dom';
+import { scanAll, scanAddedNode, inspectChangedCard, releaseReusedCell } from './dom';
 import { addShadowRoot, pruneShadowRoots, setShadowRootHandler } from './shadow';
 import { isCommentTag } from './selectors';
 import { scheduleCommentScan } from './comments';
 import { safe } from './logging';
+import { isBilibiliHome } from './page';
 
 export interface ScanScheduler {
   /** 有新节点进来，请求一次（合批后的）扫描。 */
@@ -75,20 +76,26 @@ export function startScanner(): void {
   const observer = new MutationObserver(
     safe('observer', (muts: MutationRecord[]) => {
       let touched = false;
+      const home = isBilibiliHome();
       const changedCards = new Set<HTMLElement>();
       for (const m of muts) {
+        if (m.removedNodes.length) releaseReusedCell(m.target);
         inspectChangedCard(m.target, changedCards);
-        if (m.type === 'attributes' || m.type === 'characterData') touched = true;
+        if (!home && (m.type === 'attributes' || m.type === 'characterData')) touched = true;
         if (!m.addedNodes || !m.addedNodes.length) continue;
-        touched = true;
+        if (!home) touched = true;
         for (const n of m.addedNodes) {
           const el = n as Element;
-          scanAddedNode(n);
+          if (scanAddedNode(n)) touched = true;
           // 插入时已挂着 shadowRoot 的节点（先 attachShadow 后 append）
-          if (n.nodeType === 1 && el.shadowRoot && el.id !== 'bfb-overlay-host') addShadowRoot(el.shadowRoot);
+          if (n.nodeType === 1 && el.shadowRoot && el.id !== 'bfb-overlay-host') {
+            addShadowRoot(el.shadowRoot);
+            touched = true;
+          }
         }
       }
-      if (!touched) return;
+      // 首页轮播、计时、角标、设置面板等变动无需再把整页骨架重扫一遍。
+      if (!touched && !changedCards.size) return;
       // 不在这里做全文档 harvest：attachShadow 已被 hook，新建的 root 当场入表。
       scheduler.request();
     })

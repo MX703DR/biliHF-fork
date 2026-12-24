@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { CONFIG, DEFAULT_CONFIG } from '../src/config';
 import { rebuildRules } from '../src/match/engine';
 import { adaptHomeRender, resetHomeComponentTree } from '../src/home-grid';
+import { recordHomeBlock, resetHomeCounts, sessionBlocked } from '../src/stats';
+import { normFeedItem } from '../src/cardinfo';
 const video = { name: 'BiliVideoCard' };
 const floor = {};
 const node = (type: any, props: any = {}, children: any = null) => ({ __v_isVNode: true, type, props, children, patchFlag: 64, dynamicChildren: ['old'], key: props.key });
@@ -10,6 +12,47 @@ const floorBone = () => node(floor, { skeleton: '' });
 const anchor = () => node('div', { class: 'load-more-anchor', ref: 'observer' }, [floorBone()]);
 beforeEach(() => { Object.assign(CONFIG, structuredClone(DEFAULT_CONFIG)); rebuildRules(); });
 describe('首页渲染模型适配', () => {
+  it('实际首页的 __name FeedCard 连同注释、空片段和双层外壳移除，保留兄弟节点、哨兵和原数组', () => {
+    CONFIG.block.bvids.push('BV1hide'); rebuildRules();
+    const feed = (bvid: string) => node({ __name: 'FeedCard' }, { info: { bvid, title: bvid } });
+    const inner = node('div', { class: 'bili-feed-card' }, [feed('BV1hide'), node(Symbol.for('v-cmt'))]);
+    const hidden = node('div', { class: 'feed-card' }, [node(Symbol.for('v-fgt'), {}, [inner])]);
+    const kept = node('div', { class: 'feed-card' }, [feed('BV1keep')]);
+    const observer = node('div', { class: 'load-more-anchor', ref: 'original' }, [bone()]);
+    const tree = node('div', {}, [hidden, kept, observer]);
+    const out = adaptHomeRender(tree);
+    expect(out.children).toHaveLength(2);
+    expect(out.children[0]).toBe(kept);
+    expect(out.children[1]).toBe(observer);
+    expect(tree.children).toHaveLength(3);
+    CONFIG.reviewMode = true;
+    expect(adaptHomeRender(tree)).toBe(tree);
+  });
+  it('同批 BV 切换审查和 DOM 重建不重复计数，换一换后重新计数', () => {
+    resetHomeCounts();
+    const start = sessionBlocked;
+    const info = { bvid: 'BV1once', title: '同一稿件' };
+    CONFIG.block.bvids.push(info.bvid); rebuildRules();
+    const feed = node({ __name: 'FeedCard' }, { info });
+    expect(adaptHomeRender(feed)).toBeNull();
+    CONFIG.reviewMode = true; rebuildRules();
+    expect(adaptHomeRender(feed)).toBe(feed);
+    recordHomeBlock('BV:BV1once', normFeedItem(info)!, 'DOM');
+    CONFIG.reviewMode = false; rebuildRules();
+    expect(adaptHomeRender(feed)).toBeNull();
+    expect(sessionBlocked - start).toBe(1);
+    resetHomeCounts();
+    adaptHomeRender(feed);
+    expect(sessionBlocked - start).toBe(2);
+  });
+  it('楼层类型在骨架后才出现时也能提前识别，不替换原生视频骨架', () => {
+    const v = bone();
+    const actual = node(floor, { info: { isFloor: true, list: [{title:'保留'}] } });
+    const out = adaptHomeRender([floorBone(), v, actual]);
+    expect(out[0].type).toBe(video);
+    expect(out[1]).toBe(v);
+    expect(out[2]).toBe(actual);
+  });
   it('在原生 patch 前填齐隐形楼层骨架，保留加载哨兵 ref 和网格顺序', () => {
     const root = node('div', {}, [bone(), anchor(), floorBone()]);
     const adapted = adaptHomeRender(root);

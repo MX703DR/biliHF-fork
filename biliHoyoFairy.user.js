@@ -3,7 +3,7 @@
 // @name:zh-CN   biliHoyoFairy-MX703
 // @name:en      biliHoyoFairy-MX703
 // @namespace    https://github.com/MX703DR/biliHF-fork
-// @version      0.0.21
+// @version      0.0.22
 // @description  B站(bilibili/哔哩哔哩)推荐流净化与屏蔽脚本：屏蔽黑流量、引战视频、商业广告与不想看的 UP 主。支持按 标签/UP主/UID/关键词(可正则)/分区/时长/播放量/BV 精准过滤；覆盖首页/热门/排行榜/搜索/播放页/动态/评论区；白名单优先防误伤；右键一键屏蔽/拉黑(同步账号黑名单)；内置预置关键词库与规则订阅。
 // @description:en  Clean up & block the bilibili recommendation feed: hide clickbait, flame-bait, ads and unwanted UP owners. Filter by tag/UP/UID/keyword(regex)/category/duration/views/BV across home, popular, ranking, search, video, dynamic pages and comments; whitelist priority; one-click block synced to the account blacklist; preset keyword library and rule subscriptions.
 // @author       gendu-amd
@@ -1045,6 +1045,18 @@
   var sessionBlocked = 0;
   function setSessionBlocked(n) {
     sessionBlocked = n;
+    if (!n) resetHomeCounts();
+  }
+  var homeCounts = /* @__PURE__ */ new Set();
+  function resetHomeCounts() {
+    homeCounts.clear();
+  }
+  function recordHomeBlock(reason, info, src) {
+    const key = info.bvid || info.uid + ":" + info.title;
+    if (homeCounts.has(key)) return;
+    homeCounts.add(key);
+    if (homeCounts.size > 2e3) homeCounts.delete(homeCounts.values().next().value);
+    recordBlock(reason, info, src);
   }
   var reasonDim = (reason) => {
     const i = reason.indexOf(":");
@@ -2348,15 +2360,17 @@
     if (!h.__bfbDisp) {
       h.__bfbDisp = { value: h.style.getPropertyValue("display"), priority: h.style.getPropertyPriority("display") };
     }
-    h.style.setProperty("display", "none", "important");
+    if (h.style.getPropertyValue("display") !== "none" || h.style.getPropertyPriority("display") !== "important") {
+      h.style.setProperty("display", "none", "important");
+    }
   }
   function showEl(el) {
     const h = el;
     const saved = h.__bfbDisp;
-    h.__bfbDisp = null;
     if (!saved) {
       return;
     }
+    h.__bfbDisp = null;
     if (saved.value) h.style.setProperty("display", saved.value, saved.priority);
     else h.style.removeProperty("display");
   }
@@ -2936,21 +2950,29 @@
   var isFilteredUrl = (url) => isFeedUrl(url) || isCommentUrl(url) || isMetadataUrl(url);
   function filterVideoList(arr, norm = normFeedItem, record = (reason, info) => recordBlock(reason, info, "NET")) {
     if (!CONFIG.enabled || CONFIG.reviewMode) return 0;
-    let removed = 0;
-    for (let i = arr.length - 1; i >= 0; i--) {
+    let first = -1;
+    const kept = [];
+    for (let i = 0; i < arr.length; i++) {
+      const item = arr[i];
       try {
-        const info = norm(arr[i]);
-        if (!info) continue;
-        const verdict = dataVerdict(info.bvid, info.title, info.uid);
-        const reason = verdict ? verdict.reason : immediateVerdict(info)?.reason;
-        if (reason) {
-          record(reason, verdict?.info || info);
-          arr.splice(i, 1);
-          removed++;
+        const info = norm(item);
+        const verdict = info && (dataVerdict(info.bvid, info.title, info.uid) || immediateVerdict(info));
+        if (verdict?.reason) {
+          record(verdict.reason, verdict.info);
+          if (first < 0) first = i;
+          continue;
         }
       } catch (e) {
         log("拦截层 单项判定异常（已跳过）", e);
       }
+      if (first >= 0) kept.push(item);
+    }
+    if (first < 0) return 0;
+    const removed = arr.length - first - kept.length;
+    if (kept.length < 16384) arr.splice(first, arr.length - first, ...kept);
+    else {
+      for (let i = 0; i < kept.length; i++) arr[first + i] = kept[i];
+      arr.length -= removed;
     }
     return removed;
   }
@@ -3202,7 +3224,11 @@
   // src/initial-data.ts
   var pendingContainers = /* @__PURE__ */ new Map();
   var observedStates = /* @__PURE__ */ new WeakMap();
-  var isInitialStatePending = (card) => [...pendingContainers].some(([selector, count]) => count > 0 && (!card || !!card.closest(selector)));
+  function isInitialStatePending(card) {
+    if (!pendingContainers.size) return false;
+    for (const selector of pendingContainers.keys()) if (!card || card.closest(selector)) return true;
+    return false;
+  }
   var unwrapState = (value) => value?.__v_isRef ? value.value : value;
   function piniaStateFromApp(app) {
     const provides = app?._context?.provides;
@@ -3248,8 +3274,10 @@
       health.initialItems += initialCount(sources);
     }
     const recorded = /* @__PURE__ */ new Set();
+    const home = isBilibiliHome();
     const record = (reason, info) => {
       if (!info) return;
+      if (home) return recordHomeBlock(reason, info, "NET");
       const key = info.bvid || info.uid + ":" + info.title;
       if (recorded.has(key)) return;
       recorded.add(key);
@@ -3373,27 +3401,149 @@
     }
   }
 
+  // src/home-review.ts
+  var entries2 = /* @__PURE__ */ new Map();
+  var restoredCards = /* @__PURE__ */ new WeakSet();
+  var isRestoredHomeReviewCard = (card) => restoredCards.has(card);
+  function noteHomeReviewCard(card, bvid) {
+    const entry = entries2.get(bvid);
+    if (entry && card.isConnected && !restoredCards.has(card)) entry.native = card;
+  }
+  function pruneHomeReview() {
+    for (const [bvid, entry] of entries2) {
+      if (entry.slots[entry.slots.length - 1].parent.isConnected) continue;
+      entry.restored?.remove();
+      entries2.delete(bvid);
+    }
+  }
+  function videoLink(bvid) {
+    return `a[href*="/video/${bvid}/"],a[href$="/video/${bvid}"],a[href*="/video/${bvid}?"]`;
+  }
+  function rememberHomeReviewCard(card, info) {
+    if (!isBilibiliHome() || !(card instanceof HTMLElement) || !card.isConnected || !/^BV[0-9A-Za-z]+$/.test(info.bvid) || !card.querySelector(videoLink(info.bvid)) || restoredCards.has(card)) return;
+    const old = entries2.get(info.bvid);
+    if (old?.slots[0].original === card) return;
+    const cell = cellOf(card);
+    if (isUnsafeHideTarget(cell)) return;
+    const slots = [];
+    for (let el = card; el?.parentElement; el = el.parentElement) {
+      const parent = el.parentElement;
+      slots.push({
+        original: el,
+        parent,
+        previous: el.previousElementSibling,
+        next: el.nextElementSibling,
+        index: Array.prototype.indexOf.call(parent.children, el)
+      });
+      if (el === cell) break;
+    }
+    if (!slots.length) return;
+    old?.restored?.remove();
+    entries2.delete(info.bvid);
+    const template = slots[slots.length - 1].original.cloneNode(true);
+    entries2.set(info.bvid, { info: { ...info }, slots, template, attempted: old?.attempted ?? false });
+    if (entries2.size > 100) {
+      const first = entries2.keys().next().value;
+      entries2.get(first)?.restored?.remove();
+      entries2.delete(first);
+    }
+  }
+  var scheduled = false;
+  var reviewing = false;
+  function removeSnapshot(entry) {
+    entry.restored?.remove();
+    entry.restored = entry.marked = void 0;
+  }
+  function scheduleHomeReview(mark) {
+    if (!entries2.size) return;
+    if (!CONFIG.enabled || !CONFIG.reviewMode || !isBilibiliHome()) {
+      if (!reviewing) return;
+      reviewing = false;
+      for (const entry of entries2.values()) {
+        removeSnapshot(entry);
+        entry.attempted = false;
+      }
+      return;
+    }
+    reviewing = true;
+    if (scheduled) return;
+    scheduled = true;
+    requestAnimationFrame(() => {
+      scheduled = false;
+      if (!CONFIG.enabled || !CONFIG.reviewMode || !isBilibiliHome()) return;
+      pruneHomeReview();
+      for (const [bvid, entry] of entries2) {
+        const outer = entry.slots.length - 1;
+        const cell = entry.slots[outer].original;
+        const changed = entry.verdict?.version !== ruleVersion;
+        if (changed) {
+          const verdict = dataVerdict(bvid, entry.info.title, entry.info.uid) || immediateVerdict(entry.info);
+          entry.verdict = { version: ruleVersion, reason: verdict?.reason ?? null };
+        }
+        const reason = entry.verdict?.reason;
+        const originalBack = [entry.native, entry.slots[0].original].some((el) => el?.isConnected && el.querySelector(videoLink(bvid)));
+        if (!reason || originalBack) {
+          removeSnapshot(entry);
+          continue;
+        }
+        if (changed && entry.marked?.isConnected) mark(entry.marked, reason, entry.info);
+        if (entry.attempted) continue;
+        const occupied = cell.isConnected && (cell.matches(VIDEO_CARD_SELECTOR) || cell.querySelector(VIDEO_CARD_SELECTOR));
+        const level = occupied ? outer : entry.slots.findIndex(({ parent: parent2 }) => parent2.isConnected);
+        const slot = entry.slots[level];
+        let template = entry.template;
+        for (let i = outer - 1; i >= level; i--) template = template.children[entry.slots[i].index];
+        const restored = template.cloneNode(true);
+        const card = level === 0 ? restored : restored.querySelector(VIDEO_CARD_SELECTOR);
+        if (!card) continue;
+        for (const el of [restored, ...restored.querySelectorAll("[id], [data-bfb-done], [data-bfb-blocked], .bfb-review")]) {
+          el.removeAttribute("id");
+          el.removeAttribute(PROCESSED);
+          el.removeAttribute(ATTR_BLOCKED);
+          el.removeAttribute(ATTR_API);
+          el.classList.remove("bfb-review");
+        }
+        restored.querySelectorAll(".bfb-tag").forEach((el) => el.remove());
+        card.setAttribute(PROCESSED, "1");
+        restoredCards.add(card);
+        mark(card, reason, entry.info);
+        const { parent, next, previous, index } = slot;
+        const anchor = occupied && cell.parentElement === parent ? cell : next?.parentElement === parent ? next : previous?.parentElement === parent ? previous.nextElementSibling : parent.children[index] || null;
+        entry.attempted = true;
+        parent.insertBefore(restored, anchor);
+        entry.restored = restored;
+        entry.marked = card;
+      }
+    });
+  }
+
   // src/home-grid.ts
   var NAMES = /* @__PURE__ */ new Set(["RecommendContainer_FloorAside", "RecommendContainer_Overseas"]);
+  var CARD_NAMES = /* @__PURE__ */ new Set(["FeedCard", "BiliVideoCard", "BiliLiveCard"]);
+  var componentName = (type) => type?.__name || type?.name;
   var adapters = /* @__PURE__ */ new Set();
   var owners = /* @__PURE__ */ new Map();
   var nativeVideoTemplate;
-  var counted = /* @__PURE__ */ new Set();
   var hasClass = (node, name) => typeof node?.props?.class === "string" && node.props.class.split(/\s+/).includes(name);
   var isSkeleton = (props) => props?.skeleton === true || props?.skeleton === "";
   var cloneChildren = (node, children2) => ({ ...node, children: children2, dynamicChildren: null, patchFlag: -2 });
+  function mapChildren(nodes, visit) {
+    let changed;
+    for (let i = 0; i < nodes.length; i++) {
+      const child = visit(nodes[i]);
+      if (!changed && child !== nodes[i]) changed = nodes.slice(0, i);
+      if (changed && child !== null) changed.push(child);
+    }
+    return changed || nodes;
+  }
+  var emptyContent = (child) => child == null || Array.isArray(child) && child.every(emptyContent) || child.type === /* @__PURE__ */ Symbol.for("v-cmt") || child.type === /* @__PURE__ */ Symbol.for("v-fgt") && Array.isArray(child.children) && child.children.every(emptyContent);
   function blocked(item) {
     if (!CONFIG.enabled || CONFIG.reviewMode) return false;
     const info = normFeedItem(item);
     if (!info) return false;
     const v = dataVerdict(info.bvid, info.title, info.uid) || immediateVerdict(info);
     if (!v?.reason) return false;
-    const key = v.version + ":" + (info.bvid || info.uid + ":" + info.title);
-    if (!counted.has(key)) {
-      counted.add(key);
-      if (counted.size > 2e3) counted.delete(counted.values().next().value);
-      recordBlock(v.reason, v.info, "NET");
-    }
+    recordHomeBlock(v.reason, v.info, "NET");
     return true;
   }
   function adaptHomeRender(tree, videoTemplate) {
@@ -3405,21 +3555,22 @@
         return;
       }
       if (!node || typeof node !== "object") return;
-      if (node.type?.name === "BiliVideoCard") template ||= node;
+      if (componentName(node.type) === "BiliVideoCard") template ||= node;
+      if (node.props?.info?.isFloor) floorTypes.add(node.type);
       if (hasClass(node, "load-more-anchor") && Array.isArray(node.children)) {
         for (const ch of node.children) if (isSkeleton(ch?.props) && ch.type && typeof ch.type === "object") floorTypes.add(ch.type);
       }
       if (Array.isArray(node.children)) node.children.forEach(discover);
     };
+    const adapt = (root) => {
+      if (CONFIG.enabled && !CONFIG.reviewMode) discover(root);
+      return visit(root);
+    };
     const visit = (node) => {
-      if (Array.isArray(node)) {
-        discover(node);
-        return node.map(visit).filter((x) => x !== null);
-      }
+      if (Array.isArray(node)) return mapChildren(node, visit);
       if (!node || typeof node !== "object" || !node.__v_isVNode) return node;
       const p = node.props;
-      if (p?.info?.isFloor) floorTypes.add(node.type);
-      if (CONFIG.enabled && !CONFIG.reviewMode && isSkeleton(p) && template && floorTypes.has(node.type)) {
+      if (CONFIG.enabled && !CONFIG.reviewMode && isSkeleton(p) && template && node.type !== template.type && floorTypes.has(node.type)) {
         return {
           ...template,
           key: node.key,
@@ -3435,7 +3586,7 @@
         };
       }
       let out = node;
-      if (p?.info?.isFloor && Array.isArray(p.info.list)) {
+      if (CONFIG.enabled && !CONFIG.reviewMode && p?.info?.isFloor && Array.isArray(p.info.list)) {
         const list = p.info.list.filter((item) => !blocked(item));
         if (!list.length) return null;
         if (list.length !== p.info.list.length) out = { ...node, props: { ...p, info: {
@@ -3443,16 +3594,17 @@
           list,
           displayItem: list.includes(p.info.displayItem) ? p.info.displayItem : list[0]
         } }, dynamicChildren: null, patchFlag: -2 };
-      } else if (p?.info && !isSkeleton(p) && ["FeedCard", "BiliVideoCard", "BiliLiveCard"].includes(node.type?.name) && blocked(p.info)) return null;
+      } else if (p?.info && !isSkeleton(p) && CARD_NAMES.has(componentName(node.type) || "") && blocked(p.info)) return null;
       if (Array.isArray(out.children)) {
         const children2 = visit(out.children);
-        if (hasClass(out, "feed-card") && children2.length === 0) return null;
+        if (children2 === out.children) return out;
+        if ((hasClass(out, "feed-card") || hasClass(out, "bili-feed-card")) && children2.every(emptyContent)) return null;
         out = cloneChildren(out, children2);
       } else if (out.children && typeof out.children === "object") {
         const slots = { ...out.children };
         for (const key of Object.keys(slots)) if (typeof slots[key] === "function") {
           const original = slots[key];
-          const wrapped = (...args) => visit(original(...args));
+          const wrapped = (...args) => adapt(original(...args));
           Object.assign(wrapped, original);
           slots[key] = wrapped;
         }
@@ -3462,17 +3614,16 @@
       }
       return out;
     };
-    discover(tree);
-    return visit(tree);
+    return adapt(tree);
   }
   function resetHomeComponentTree(tree, generation, beforeMount) {
-    if (Array.isArray(tree)) return tree.map((node) => resetHomeComponentTree(node, generation, beforeMount));
+    if (Array.isArray(tree)) return mapChildren(tree, (node) => resetHomeComponentTree(node, generation, beforeMount));
     if (!tree || typeof tree !== "object" || !tree.__v_isVNode) return tree;
-    if (NAMES.has(tree.type?.__name)) {
+    if (NAMES.has(componentName(tree.type) || "")) {
       const original = tree.props?.onVnodeBeforeMount;
       return {
         ...tree,
-        key: `bfb-home:${generation}:${String(tree.key ?? tree.type.__name)}`,
+        key: `bfb-home:${generation}:${String(tree.key ?? componentName(tree.type))}`,
         props: { ...tree.props, onVnodeBeforeMount: (node, ...args) => {
           if (Array.isArray(original)) original.forEach((fn) => fn(node, ...args));
           else original?.(node, ...args);
@@ -3484,7 +3635,10 @@
         patchFlag: -2
       };
     }
-    if (Array.isArray(tree.children)) return cloneChildren(tree, resetHomeComponentTree(tree.children, generation, beforeMount));
+    if (Array.isArray(tree.children)) {
+      const children2 = resetHomeComponentTree(tree.children, generation, beforeMount);
+      return children2 === tree.children ? tree : cloneChildren(tree, children2);
+    }
     if (tree.children && typeof tree.children === "object") {
       const slots = { ...tree.children };
       for (const key of Object.keys(slots)) if (typeof slots[key] === "function") {
@@ -3525,6 +3679,7 @@
     return [...owners.keys()].some((parent) => !parent.isUnmounted);
   }
   async function resetHomeFeedView() {
+    resetHomeCounts();
     const updates = [];
     for (const [parent, state] of owners) {
       if (parent.isUnmounted) {
@@ -3536,6 +3691,7 @@
       updates.push(parent.proxy.$nextTick());
     }
     await Promise.all(updates);
+    if (updates.length) pruneHomeReview();
     for (const instance of adapters) if (instance.isUnmounted) adapters.delete(instance);
   }
   function attach(app) {
@@ -3545,9 +3701,9 @@
     const walk = (node) => {
       if (!node || typeof node !== "object" || seen.has(node)) return;
       seen.add(node);
-      if (node.type?.name === "BiliVideoCard") videoTemplate ||= node;
+      if (componentName(node.type) === "BiliVideoCard") videoTemplate ||= node;
       if (node.component) {
-        if (NAMES.has(node.component.type?.__name)) instances.push(node.component);
+        if (NAMES.has(componentName(node.component.type) || "")) instances.push(node.component);
         walk(node.component.subTree);
       }
       if (Array.isArray(node.children)) node.children.forEach(walk);
@@ -3569,13 +3725,18 @@
   function installHomeGrid() {
     if (!isBilibiliHome()) return;
     const watched = /* @__PURE__ */ new WeakSet();
+    const observer = new MutationObserver(() => inspect());
+    const connect = (app) => {
+      attach(app);
+      if (adapters.size) observer.disconnect();
+    };
     const inspect = () => {
       for (const root of document.querySelectorAll("#app, #i_cecream")) {
         if (watched.has(root)) continue;
         watched.add(root);
         const r = root;
         if (r.__vue_app__) {
-          attach(r.__vue_app__);
+          connect(r.__vue_app__);
           continue;
         }
         const d = Object.getOwnPropertyDescriptor(r, "__vue_app__");
@@ -3588,7 +3749,7 @@
           set: (value) => {
             app = value;
             try {
-              attach(value);
+              connect(value);
             } catch (e) {
               logErr("首页组件发现", e);
             }
@@ -3596,9 +3757,8 @@
         });
       }
     };
-    inspect();
-    const observer = new MutationObserver(inspect);
     observer.observe(document, { childList: true, subtree: true });
+    inspect();
     setTimeout(() => observer.disconnect(), 15e3);
   }
 
@@ -3965,96 +4125,6 @@
     return off;
   }
 
-  // src/home-review.ts
-  var entries2 = /* @__PURE__ */ new Map();
-  var restoredCards = /* @__PURE__ */ new WeakSet();
-  var isRestoredHomeReviewCard = (card) => restoredCards.has(card);
-  function videoLink(bvid) {
-    return `a[href*="/video/${bvid}/"],a[href$="/video/${bvid}"],a[href*="/video/${bvid}?"]`;
-  }
-  function rememberHomeReviewCard(card, info) {
-    if (!isBilibiliHome() || !(card instanceof HTMLElement) || !card.isConnected || !/^BV[0-9A-Za-z]+$/.test(info.bvid) || !card.querySelector(videoLink(info.bvid)) || restoredCards.has(card)) return;
-    const cell = cellOf(card);
-    if (isUnsafeHideTarget(cell)) return;
-    const old = entries2.get(info.bvid);
-    if (old?.slots[0].original === card) return;
-    const slots = [];
-    for (let el = card; el?.parentElement; el = el.parentElement) {
-      const parent = el.parentElement;
-      slots.push({
-        original: el,
-        parent,
-        previous: el.previousElementSibling,
-        next: el.nextElementSibling,
-        index: Array.from(parent.children).indexOf(el),
-        template: el.cloneNode(true)
-      });
-      if (el === cell) break;
-    }
-    if (!slots.length) return;
-    old?.restored?.remove();
-    entries2.delete(info.bvid);
-    entries2.set(info.bvid, { info: { ...info }, slots, attempted: old?.attempted ?? false });
-    if (entries2.size > 100) {
-      const first = entries2.keys().next().value;
-      entries2.get(first)?.restored?.remove();
-      entries2.delete(first);
-    }
-  }
-  var scheduled = false;
-  function scheduleHomeReview(mark) {
-    if (!entries2.size) return;
-    if (!CONFIG.enabled || !CONFIG.reviewMode || !isBilibiliHome()) {
-      for (const entry of entries2.values()) {
-        entry.restored?.remove();
-        entry.restored = void 0;
-        entry.attempted = false;
-      }
-      return;
-    }
-    if (scheduled) return;
-    scheduled = true;
-    requestAnimationFrame(() => {
-      scheduled = false;
-      if (!CONFIG.enabled || !CONFIG.reviewMode || !isBilibiliHome()) return;
-      for (const [bvid, entry] of entries2) {
-        const slot = entry.slots.find(({ parent: parent2 }) => parent2.isConnected);
-        if (!slot) {
-          entry.restored?.remove();
-          entries2.delete(bvid);
-          continue;
-        }
-        const reason = matchRule(entry.info);
-        const originalBack = entry.slots[0].original.isConnected && entry.slots[0].original.querySelector(videoLink(bvid));
-        if (!reason || originalBack) {
-          entry.restored?.remove();
-          entry.restored = void 0;
-          continue;
-        }
-        if (entry.attempted) continue;
-        const restored = slot.template.cloneNode(true);
-        const card = slot === entry.slots[0] ? restored : restored.querySelector(".bili-video-card");
-        if (!card) continue;
-        for (const el of [restored, ...restored.querySelectorAll("[id], [data-bfb-done], [data-bfb-blocked], .bfb-review")]) {
-          el.removeAttribute("id");
-          el.removeAttribute(PROCESSED);
-          el.removeAttribute(ATTR_BLOCKED);
-          el.removeAttribute(ATTR_API);
-          el.classList.remove("bfb-review");
-        }
-        restored.querySelectorAll(".bfb-tag").forEach((el) => el.remove());
-        card.setAttribute(PROCESSED, "1");
-        restoredCards.add(card);
-        mark(card, reason, entry.info);
-        const { parent, next, previous, index } = slot;
-        const anchor = next?.parentElement === parent ? next : previous?.parentElement === parent ? previous.nextElementSibling : parent.children[index] || null;
-        entry.attempted = true;
-        parent.insertBefore(restored, anchor);
-        entry.restored = restored;
-      }
-    });
-  }
-
   // src/dom.ts
   var countedEls = /* @__PURE__ */ new WeakMap();
   var recognizedCards = /* @__PURE__ */ new WeakSet();
@@ -4062,16 +4132,23 @@
   var pendingCards = /* @__PURE__ */ new WeakMap();
   var repairedReview = /* @__PURE__ */ new WeakMap();
   var waitingVisuals = /* @__PURE__ */ new WeakMap();
+  var hiddenCells = /* @__PURE__ */ new WeakMap();
+  var localBatch = [];
   var domBatch = [];
   var batchQueued = false;
   function queueVerdict(result, apply, info) {
-    domBatch.push({ result, apply, info });
+    if ("reason" in result) localBatch.push({ result, apply, info });
+    else domBatch.push({ result, apply, info });
     if (batchQueued) return;
     batchQueued = true;
     queueMicrotask(() => {
       batchQueued = false;
-      const batch = domBatch;
+      const ready2 = localBatch, batch = domBatch;
+      localBatch = [];
       domBatch = [];
+      for (const job of ready2) job.apply(job.result.reason, job.result.info);
+      if (ready2.length) scheduleHomeReview(markCard);
+      if (!batch.length) return;
       Promise.all(batch.map((job) => job.result.catch(() => ({ reason: null, info: job.info })))).then((results) => {
         results.forEach((v, index) => batch[index].apply(v.reason, v.info));
         scheduleHomeReview(markCard);
@@ -4089,18 +4166,41 @@
     if (saved.value) card.style.setProperty("visibility", saved.value, saved.priority);
     else card.style.removeProperty("visibility");
   }
-  function clearVisual(card) {
+  function revealCard(card) {
     showEl(card);
+    const cell = cellOf(card);
+    if (hiddenCells.get(cell) === card) {
+      hiddenCells.delete(cell);
+      showEl(cell);
+    }
+  }
+  function releaseReusedCell(target) {
+    for (let el = target; el; el = el.parentElement) {
+      const owner = hiddenCells.get(el);
+      if (!owner) continue;
+      if (!el.contains(owner)) {
+        hiddenCells.delete(el);
+        showEl(el);
+      }
+      break;
+    }
+  }
+  function clearVisual(card) {
+    if (!card.hasAttribute(ATTR_BLOCKED)) return;
+    revealCard(card);
     card.classList.remove("bfb-review");
     const t = card.querySelector(":scope > .bfb-tag");
     if (t) t.remove();
     card.removeAttribute(ATTR_BLOCKED);
-    const cell = cellOf(card);
-    if (cell !== card) showEl(cell);
   }
+  var reviewKeys = /* @__PURE__ */ new WeakMap();
   function markCard(card, reason, info) {
-    card.classList.add("bfb-review");
-    if (card.querySelector(":scope > .bfb-tag")) return;
+    if (!card.classList.contains("bfb-review")) card.classList.add("bfb-review");
+    const key = JSON.stringify([reason, info.bvid, info.uid, info.up, info.title]);
+    const old = card.querySelector(":scope > .bfb-tag");
+    if (old && reviewKeys.get(card) === key) return;
+    old?.remove();
+    reviewKeys.set(card, key);
     const tag = document.createElement("div");
     tag.className = "bfb-tag";
     const rs = document.createElement("span");
@@ -4172,24 +4272,29 @@
   }
   function blockVideo(card, reason, info) {
     if (CONFIG.reviewMode) {
+      revealCard(card);
       markCard(card, reason, info);
     } else {
       rememberHomeReviewCard(card, info);
       const cell = cellOf(card);
-      if (!isUnsafeHideTarget(cell)) hideEl(cell);
+      if (cell !== card && !isUnsafeHideTarget(cell)) {
+        hiddenCells.set(cell, card);
+        hideEl(cell);
+      }
       hideEl(card);
-      fixParityGutter(cell.parentElement);
+      if (!isBilibiliHome()) fixParityGutter(cell.parentElement);
     }
-    card.setAttribute(ATTR_BLOCKED, "1");
+    if (!card.hasAttribute(ATTR_BLOCKED)) card.setAttribute(ATTR_BLOCKED, "1");
+    if (isBilibiliHome()) return recordHomeBlock(reason, info, "DOM");
     const key = info.bvid || info.uid + ":" + info.title;
     if (countedEls.get(card) === key) return;
     countedEls.set(card, key);
     recordBlock(reason, info, "DOM");
   }
-  var processCard = safe("processCard", function(card, fresh = false) {
+  var processCard = safe("processCard", function(card, fresh = false, extracted) {
     if (!CONFIG.enabled || isRestoredHomeReviewCard(card)) return;
     if (isInitialStatePending(card)) return;
-    let info = extractCardInfo(card, M.needUid);
+    let info = extracted ?? extractCardInfo(card, M.needUid);
     if (!info.title && !info.up && !info.isLive) {
       if (card.hasAttribute(PROCESSED) || pendingCards.has(card)) {
         pendingCards.delete(card);
@@ -4203,6 +4308,7 @@
       return;
     }
     if (card.closest(SWIPE_BANNER)) return;
+    if (CONFIG.reviewMode && info.bvid) noteHomeReviewCard(card, info.bvid);
     if (!recognizedCards.has(card)) {
       recognizedCards.add(card);
       health.cardsSeen = Math.max(health.cardsSeen, ++recognizedCount);
@@ -4217,7 +4323,7 @@
     const token = {};
     pendingCards.set(card, token);
     const version = ruleVersion;
-    const apply = (reason, complete) => {
+    const apply = safe("applyVerdict", (reason, complete) => {
       if (pendingCards.get(card) !== token || version !== ruleVersion) return;
       pendingCards.delete(card);
       if (!card.isConnected) {
@@ -4228,21 +4334,19 @@
         return;
       }
       cacheCardInfo(card, complete);
+      endWait(card);
       if (reason && CONFIG.enabled) {
-        if (CONFIG.reviewMode) clearVisual(card);
-        else {
+        if (!CONFIG.reviewMode && card.classList.contains("bfb-review")) {
           card.classList.remove("bfb-review");
           card.querySelector(":scope > .bfb-tag")?.remove();
         }
         blockVideo(card, reason, complete);
       } else clearVisual(card);
-      endWait(card);
-    };
+    });
     const known = dataVerdict(info.bvid, info.title, info.uid) || immediateVerdict(info);
     if (known) {
       if (displayed && known.reason && !CONFIG.reviewMode) rememberHomeReviewCard(card, info);
-      if (!displayed && !CONFIG.reviewMode) waitForVerdict(card);
-      queueVerdict(Promise.resolve(known), apply, info);
+      queueVerdict(known, apply, info);
       return;
     }
     if (!displayed && !CONFIG.reviewMode) waitForVerdict(card);
@@ -4250,16 +4354,20 @@
     queueVerdict(evaluateVideo(info), apply, info);
   });
   function scanAddedNode(node) {
-    if (!CONFIG.enabled || node.nodeType !== 1) return;
+    if (!CONFIG.enabled || node.nodeType !== 1 || !node.isConnected) return false;
     const el = node;
-    if (el.matches(VIDEO_CARD_SELECTOR) && !el.hasAttribute(PROCESSED)) processCard(el);
-    for (const card of el.querySelectorAll(UNPROCESSED_CARD_SELECTOR)) processCard(card);
+    const self = el.matches(VIDEO_CARD_SELECTOR) && !el.hasAttribute(PROCESSED);
+    if (self) processCard(el);
+    if (!el.firstElementChild) return self;
+    const cards = el.querySelectorAll(UNPROCESSED_CARD_SELECTOR);
+    for (const card of cards) processCard(card);
+    return self || cards.length > 0;
   }
   function inspectChangedCard(node, seen) {
     if (!CONFIG.enabled) return;
     const el = node.nodeType === 1 ? node : node.parentElement;
     const card = el?.closest(VIDEO_CARD_SELECTOR);
-    if (!card || card.closest("#bfb-panel, .bfb-tag")) return;
+    if (!card || isRestoredHomeReviewCard(card) || card.closest("#bfb-panel, .bfb-tag")) return;
     if (seen?.has(card)) return;
     seen?.add(card);
     const old = cachedCardInfo(card);
@@ -4277,10 +4385,12 @@
     }
     const info = extractCardInfo(card, M.needUid);
     if (!info.title && !info.up && !info.isLive) {
-      processCard(card, true);
+      if (card.hasAttribute(PROCESSED)) processCard(card, true, info);
       return;
     }
-    if (info.title && (info.bvid !== old.bvid || info.title !== old.title || info.up !== old.up)) processCard(card, true);
+    if (info.bvid !== old.bvid || info.title !== old.title || info.up !== old.up || info.uid && info.uid !== old.uid || info.isLive !== old.isLive || info.isAd !== old.isAd) {
+      processCard(card, true, info);
+    }
   }
   function queryAllRoots(selector) {
     const out = Array.from(document.querySelectorAll(selector));
@@ -4360,19 +4470,24 @@
     const observer = new MutationObserver(
       safe("observer", (muts) => {
         let touched = false;
+        const home = isBilibiliHome();
         const changedCards = /* @__PURE__ */ new Set();
         for (const m of muts) {
+          if (m.removedNodes.length) releaseReusedCell(m.target);
           inspectChangedCard(m.target, changedCards);
-          if (m.type === "attributes" || m.type === "characterData") touched = true;
+          if (!home && (m.type === "attributes" || m.type === "characterData")) touched = true;
           if (!m.addedNodes || !m.addedNodes.length) continue;
-          touched = true;
+          if (!home) touched = true;
           for (const n of m.addedNodes) {
             const el = n;
-            scanAddedNode(n);
-            if (n.nodeType === 1 && el.shadowRoot && el.id !== "bfb-overlay-host") addShadowRoot(el.shadowRoot);
+            if (scanAddedNode(n)) touched = true;
+            if (n.nodeType === 1 && el.shadowRoot && el.id !== "bfb-overlay-host") {
+              addShadowRoot(el.shadowRoot);
+              touched = true;
+            }
           }
         }
-        if (!touched) return;
+        if (!touched && !changedCards.size) return;
         scheduler.request();
       })
     );

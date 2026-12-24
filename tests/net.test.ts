@@ -2,10 +2,10 @@
 //
 // 纯逻辑单测测不出这里真正的风险：B 站把 data.item 改名成 data.items，matchRule 依然完美工作，
 // 脚本却一个视频都不再拦。样本 + 契约断言让这种结构漂移在改代码时立刻暴露。
-import { describe, expect, it, beforeEach } from 'vitest';
+import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { CONFIG, DEFAULT_CONFIG } from '../src/config';
 import { rebuildRules } from '../src/match/engine';
-import { filterFeedJson, findFeedHook, FEED_HOOKS, rewriteRequestUrl } from '../src/net';
+import { filterFeedJson, filterVideoList, findFeedHook, FEED_HOOKS, rewriteRequestUrl } from '../src/net';
 import { health, healthReport } from '../src/health';
 import rcmd from './fixtures/rcmd.json';
 import ranking from './fixtures/ranking.json';
@@ -75,6 +75,19 @@ describe('取数契约：每类响应都能取出视频数组', () => {
 });
 
 describe('filterFeedJson：按规则就地删项', () => {
+  it('多项命中只向原数组提交一次，未命中零写入，保留项身份及顺序不变', () => {
+    CONFIG.block.keywords.push('移除'); rebuildRules();
+    const items = ['甲', '移除1', '乙', '移除2', '丙', '移除3'].map(title => ({ title }));
+    const [a,,b,,c] = items;
+    const splice = vi.spyOn(items, 'splice');
+    try {
+      expect(filterVideoList(items)).toBe(3);
+      expect(items).toHaveLength(3);
+      [a,b,c].forEach((item, i) => expect(items[i]).toBe(item));
+      expect(filterVideoList(items)).toBe(0);
+      expect(splice).toHaveBeenCalledTimes(1);
+    } finally { splice.mockRestore(); }
+  });
   it('关键词命中的项被 splice 掉，其余保持原顺序', () => {
     CONFIG.block.keywords.push('原神');
     rebuildRules();
