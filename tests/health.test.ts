@@ -8,6 +8,7 @@ function reset() {
   health.feedParsed = 0;
   health.feedItems = 0;
   health.cardsSeen = 0;
+  health.homeGridFiltered = false;
   health.signedSkipped = 0;
   health.feedLikes = 0;
   health.initialParsed = health.initialItems = health.initialKept = health.feedKept = health.pendingFilters = health.pendingResponses = 0;
@@ -49,6 +50,11 @@ describe('health.noteRequest', () => {
 
 describe('healthReport 不误报', () => {
   beforeEach(reset);
+  it('首页原始数据非空但全部被 Vue 过滤时不误报 DOM 故障', () => {
+    health.initialParsed = 1; health.initialKept = 10;
+    health.homeGridFiltered = true;
+    expect(healthReport()).toEqual([]);
+  });
 
   // 回归：首页首屏是 SSR（HTML 直接带 10 张卡），推荐接口要滚动才发。
   // 旧判据 apiSeen>0 && feedMatched===0 会在每个刚打开的首页上无脑报警。

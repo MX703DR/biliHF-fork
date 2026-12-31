@@ -20,6 +20,7 @@ import { hideEl, showEl } from './hide';
 import { toast } from './ui/toast';
 import { refreshPanelIfOpen } from './ui/hooks';
 import { refreshHomeGrid } from './home-grid';
+import { completeHomeInfo } from './home-feed';
 import { isRestoredHomeReviewCard, noteHomeReviewCard, rememberHomeReviewCard, scheduleHomeReview } from './home-review';
 
 const countedEls = new WeakMap<Element, string>(); // 节点复用为另一视频时仍要计数
@@ -241,6 +242,7 @@ const processCard = safe('processCard', function (card: HTMLElement, fresh = fal
     return;
   }
   if (card.closest(SWIPE_BANNER)) return;
+  if (isBilibiliHome() && info.bvid) info = completeHomeInfo(info);
   if (CONFIG.reviewMode && info.bvid) noteHomeReviewCard(card, info.bvid);
   if (!recognizedCards.has(card)) {
     recognizedCards.add(card);

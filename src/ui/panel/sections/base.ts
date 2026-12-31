@@ -24,7 +24,7 @@ export const baseSection: PanelSection = {
       <div class="switch"><input type="checkbox" id="bfb-fuzzy"> 反绕过模糊匹配（「原 神」「原.神」同样拦截；隐形字符始终拦截）</div>
       <div class="switch"><input type="checkbox" id="bfb-trad"> 简繁归一（规则写「原神」也能拦住繁体标题；单向繁→简）</div>
       <div class="switch"><input type="checkbox" id="bfb-debug"> 调试模式（控制台逐卡打印拦截 / 放行原因；并在「工具 → 运行自检」里记录耗时）</div>
-      <div class="hint">所有开关与规则<b>即时生效</b>，无需保存。<b>审查模式</b>会让拦截层停止在数据层删项以便核对，切换后建议刷新页面。想让视频真正从推荐流消失请用<b>拉黑</b>。</div>`;
+      <div class="hint">所有开关与规则<b>即时生效</b>，无需保存。开启<b>审查模式</b>后，首页会按原顺序显示当前推荐中的命中视频，关闭后恢复过滤。其他页面如需核对先前过滤的内容，请开启审查后刷新。</div>`;
     host.appendChild(sw);
     bindControl(sw, 'bfb-enabled', CONFIG, 'enabled', {
       after: () => {

@@ -4,6 +4,8 @@ import { CONFIG, DEFAULT_CONFIG } from '../src/config';
 import { rebuildRules } from '../src/match/engine';
 import { filterInitialState, initialVideoLists, unwrapState } from '../src/initial-data';
 import { normFeedItem } from '../src/cardinfo';
+import { adaptHomeRender } from '../src/home-grid';
+import { completeHomeInfo } from '../src/home-feed';
 import { blockedLog } from '../src/stats';
 import { health } from '../src/health';
 beforeEach(() => { Object.assign(CONFIG, structuredClone(DEFAULT_CONFIG)); rebuildRules(); });
@@ -14,15 +16,29 @@ describe('SSR 首屏数据', () => {
     expect(normFeedItem(head)).toMatchObject({ uid: '9', up: 'UP', likes: 4, isAd: false });
     CONFIG.block.uids.push('9'); rebuildRules(); const before = blockedLog.length;
     const state = { feed: { data: { recommend: { item: [raw] }, head: { recommend: [head] } } }, carousel: { item: [raw] }, videoData: raw };
-    expect(filterInitialState(state)).toBe(2); expect(blockedLog.length - before).toBe(1);
-    expect(state.feed.data.head.recommend).toHaveLength(0); expect(state.carousel.item).toHaveLength(1); expect(state.videoData).toBe(raw);
+    expect(filterInitialState(state)).toBe(0);
+    const render = () => adaptHomeRender(state.feed.data.head.recommend.map(info => ({
+      __v_isVNode: true, type: { __name: 'FeedCard' }, props: { info },
+    })));
+    expect(render()).toHaveLength(0);
+    expect(blockedLog.length - before).toBe(1);
+    expect(state.feed.data.head.recommend[0]).toBe(head);
+    expect(state.feed.data.recommend.item[0]).toBe(raw);
+    CONFIG.reviewMode = true; rebuildRules();
+    expect(render()[0].props.info).toBe(head);
+    expect(completeHomeInfo(normFeedItem({ title: raw.title, bvid: raw.bvid })!)).toMatchObject({ uid: '9', likes: 4 });
+    CONFIG.reviewMode = false; rebuildRules();
+    expect(render()).toHaveLength(0); expect(blockedLog.length - before).toBe(1);
+    expect(state.carousel.item).toHaveLength(1); expect(state.videoData).toBe(raw);
   });
   it('hydrate 后通过 ref.value 取得响应式数组，而非操作脱钩的旧副本', () => {
     const list = [{ title: '屏蔽词', bvid: 'BV1ref' }];
     const ref = { __v_isRef: true, value: { recommend: { item: list }, head: { recommend: list } } };
     const state = { feed: { data: ref } };
     expect(unwrapState(ref)).toBe(ref.value); expect(initialVideoLists(state)).toEqual([list]);
-    CONFIG.block.keywords.push('屏蔽词'); rebuildRules(); expect(filterInitialState(state)).toBe(1); expect(list).toHaveLength(0);
+    CONFIG.block.keywords.push('屏蔽词'); rebuildRules(); expect(filterInitialState(state)).toBe(0);
+    expect(ref.value.head.recommend).toBe(list);
+    expect(list.map(x => x.bvid)).toEqual(['BV1ref']);
   });
   it('搜索/视频页只处理显式的列表字段，不递归破坏播放数据', () => {
     CONFIG.block.bvids.push('BV1current'); rebuildRules();

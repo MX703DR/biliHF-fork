@@ -30,6 +30,7 @@ export const health = {
   feedLikes: 0, // 其中**带到了点赞数**的条数。点赞类规则的命根子：接口不给这个字段，
   // 那些规则在信息流上就是死的，而这种失效完全无声——正是要靠计数器才看得出来。
   cardsSeen: 0, // DOM 兜底层识别到的视频卡数
+  homeGridFiltered: false, // 首页已在 Vue 层过滤，保留的原数组长度不能代表可见卡片数
   signedSkipped: 0, // 因携带 WBI 签名(w_rid)而放弃改写的请求数（见 net.ts SIGNED_RE）
   noteRequest(url: string): void {
     if (!url || !API_RE.test(url)) return;
@@ -55,7 +56,7 @@ export function healthDegraded(): boolean {
 
 function missingCards(): boolean {
   // 数据层全部过滤 / 合法空列表 / 仍在等元数据，不是 DOM 选择器坏了。
-  return !health.pendingFilters && !health.pendingResponses && pageType() !== '其他' && health.cardsSeen === 0 &&
+  return !health.pendingFilters && !health.pendingResponses && !health.homeGridFiltered && pageType() !== '其他' && health.cardsSeen === 0 &&
     ((health.feedParsed === 0 && health.initialParsed === 0) || health.feedKept > 0 || health.initialKept > 0);
 }
 

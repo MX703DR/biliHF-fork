@@ -3,7 +3,7 @@
 // @name:zh-CN   biliHoyoFairy-MX703
 // @name:en      biliHoyoFairy-MX703
 // @namespace    https://github.com/MX703DR/biliHF-fork
-// @version      0.0.22
+// @version      1.0.0
 // @description  B站(bilibili/哔哩哔哩)推荐流净化与屏蔽脚本：屏蔽黑流量、引战视频、商业广告与不想看的 UP 主。支持按 标签/UP主/UID/关键词(可正则)/分区/时长/播放量/BV 精准过滤；覆盖首页/热门/排行榜/搜索/播放页/动态/评论区；白名单优先防误伤；右键一键屏蔽/拉黑(同步账号黑名单)；内置预置关键词库与规则订阅。
 // @description:en  Clean up & block the bilibili recommendation feed: hide clickbait, flame-bait, ads and unwanted UP owners. Filter by tag/UP/UID/keyword(regex)/category/duration/views/BV across home, popular, ranking, search, video, dynamic pages and comments; whitelist priority; one-click block synced to the account blacklist; preset keyword library and rule subscriptions.
 // @author       gendu-amd
@@ -257,6 +257,8 @@
     // 那些规则在信息流上就是死的，而这种失效完全无声——正是要靠计数器才看得出来。
     cardsSeen: 0,
     // DOM 兜底层识别到的视频卡数
+    homeGridFiltered: false,
+    // 首页已在 Vue 层过滤，保留的原数组长度不能代表可见卡片数
     signedSkipped: 0,
     // 因携带 WBI 签名(w_rid)而放弃改写的请求数（见 net.ts SIGNED_RE）
     noteRequest(url) {
@@ -276,7 +278,7 @@
     return missingCards();
   }
   function missingCards() {
-    return !health.pendingFilters && !health.pendingResponses && pageType() !== "其他" && health.cardsSeen === 0 && (health.feedParsed === 0 && health.initialParsed === 0 || health.feedKept > 0 || health.initialKept > 0);
+    return !health.pendingFilters && !health.pendingResponses && !health.homeGridFiltered && pageType() !== "其他" && health.cardsSeen === 0 && (health.feedParsed === 0 && health.initialParsed === 0 || health.feedKept > 0 || health.initialKept > 0);
   }
   var timings = /* @__PURE__ */ new Map();
   var timingOn = false;
@@ -2882,6 +2884,40 @@
     proto.__bfb = true;
   }
 
+  // src/home-feed.ts
+  var metadata = /* @__PURE__ */ new Map();
+  function rememberHomeItems(items) {
+    for (const item of items) {
+      const info = normFeedItem(item);
+      if (!info?.bvid) continue;
+      const previous = metadata.get(info.bvid);
+      capMapSet(metadata, info.bvid, previous && compatible(info, previous) ? mergeHomeInfo(info, previous) : info, 2e3);
+    }
+  }
+  function completeHomeInfo(info) {
+    const raw = info.bvid && metadata.get(info.bvid);
+    if (!raw || !compatible(info, raw)) return info;
+    return mergeHomeInfo(raw, info);
+  }
+  function compatible(a, b) {
+    return (!a.uid || !b.uid || a.uid === b.uid) && (!a.title || !b.title || a.title === b.title);
+  }
+  function mergeHomeInfo(primary, fallback) {
+    return {
+      ...primary,
+      title: primary.title || fallback.title,
+      uid: primary.uid || fallback.uid,
+      up: primary.up || fallback.up,
+      partition: primary.partition || fallback.partition,
+      link: primary.link || fallback.link,
+      views: primary.views ?? fallback.views,
+      likes: primary.likes ?? fallback.likes,
+      duration: primary.duration ?? fallback.duration,
+      isAd: primary.isAd || fallback.isAd,
+      isLive: primary.isLive || fallback.isLive
+    };
+  }
+
   // src/net.ts
   function searchVideoSources(data) {
     if (!Array.isArray(data?.result)) return [];
@@ -2993,7 +3029,7 @@
       health.pendingFilters--;
     }
   }
-  function filterFeedJson(url, json) {
+  function filterFeedJson(url, json, preserveHome = false) {
     if (!json || json.code !== 0 || !json.data) return 0;
     const hook = findFeedHook(url);
     if (!hook) return 0;
@@ -3004,20 +3040,21 @@
     let removed = 0;
     for (const { items, norm } of sources) {
       for (const it of items) if (it?.stat?.like != null || it?.stats?.like != null) health.feedLikes++;
-      removed += filterVideoList(items, norm);
+      if (preserveHome) rememberHomeItems(items);
+      else removed += filterVideoList(items, norm);
       health.feedKept += items.length;
     }
     if (removed) log(`拦截层 删除 ${removed} 项 @ ${url.split("?")[0]}`);
     return removed;
   }
-  async function filterFeedJsonAsync(url, json) {
+  async function filterFeedJsonAsync(url, json, preserveHome = false) {
     if (!json || json.code !== 0 || !json.data) return 0;
     const hook = findFeedHook(url);
     if (!hook) return 0;
     const sources = feedSources(hook, json.data);
     if (!sources.length) return 0;
     await Promise.all(sources.map(({ items, norm }) => prepareVideoList(items, norm)));
-    return filterFeedJson(url, json);
+    return filterFeedJson(url, json, preserveHome);
   }
   var SIGNED_RE = /[?&]w_rid=/;
   var NET = /* @__PURE__ */ (() => {
@@ -3081,7 +3118,10 @@
     if (note && json?.code === 0 && Array.isArray(json.data?.item)) health.feedParsed++;
     throw new DOMException("Homepage recommendation generation changed", "AbortError");
   }
-  NET.addPost(filterFeedJson, filterFeedJsonAsync);
+  NET.addPost(
+    (url, json) => filterFeedJson(url, json, homeRequestContext(url) !== void 0),
+    (url, json) => filterFeedJsonAsync(url, json, homeRequestContext(url) !== void 0)
+  );
   NET.addPost(filterCommentJson);
   NET.addPost((url, json) => {
     observeMetadata(url, json);
@@ -3219,186 +3259,6 @@
         finish(false);
       }
     });
-  }
-
-  // src/initial-data.ts
-  var pendingContainers = /* @__PURE__ */ new Map();
-  var observedStates = /* @__PURE__ */ new WeakMap();
-  function isInitialStatePending(card) {
-    if (!pendingContainers.size) return false;
-    for (const selector of pendingContainers.keys()) if (!card || card.closest(selector)) return true;
-    return false;
-  }
-  var unwrapState = (value) => value?.__v_isRef ? value.value : value;
-  function piniaStateFromApp(app) {
-    const provides = app?._context?.provides;
-    if (!provides) return null;
-    for (const key of Reflect.ownKeys(provides)) {
-      const stores = provides[key]?._s;
-      if (!stores || typeof stores.get !== "function") continue;
-      const state = {};
-      for (const name of ["feed", "searchResponse", "searchTypeResponse"]) {
-        const store = stores.get(name);
-        if (store) state[name] = store;
-      }
-      if (Object.keys(state).length) return state;
-    }
-    return null;
-  }
-  function notifyInitialState(state) {
-    for (const [storeName, field] of [["feed", "data"], ["searchResponse", "searchAllResponse"], ["searchTypeResponse", "searchTypeResponse"]]) {
-      const store = unwrapState(state?.[storeName]);
-      const current2 = store?.[field];
-      const value = unwrapState(current2);
-      if (!value || typeof value !== "object") continue;
-      if (current2?.__v_isRef) current2.value = { ...value };
-      else store[field] = { ...value };
-    }
-  }
-  function initialVideoSources(state) {
-    if (!state || typeof state !== "object") return [];
-    const feed = unwrapState(unwrapState(state.feed)?.data);
-    const candidates = [feed?.recommend?.item, feed?.head?.recommend, state.recommendData?.item, state.related, state.videoRelated, state.rankList, state.videoList];
-    const sources = candidates.filter(Array.isArray).map((items) => ({ items }));
-    sources.push(...searchVideoSources(unwrapState(unwrapState(state.searchResponse)?.searchAllResponse)));
-    sources.push(...searchVideoSources(unwrapState(unwrapState(state.searchTypeResponse)?.searchTypeResponse)));
-    const seen = /* @__PURE__ */ new Set();
-    return sources.filter(({ items }) => !seen.has(items) && !!seen.add(items));
-  }
-  var initialCount = (sources) => new Set(sources.flatMap(({ items }) => items.map((it) => it?.bvid || it))).size;
-  function filterInitialState(state) {
-    observeInitialMetadata(state);
-    const sources = initialVideoSources(state);
-    if (sources.length && !observedStates.has(state)) {
-      health.initialParsed++;
-      health.initialItems += initialCount(sources);
-    }
-    const recorded = /* @__PURE__ */ new Set();
-    const home = isBilibiliHome();
-    const record = (reason, info) => {
-      if (!info) return;
-      if (home) return recordHomeBlock(reason, info, "NET");
-      const key = info.bvid || info.uid + ":" + info.title;
-      if (recorded.has(key)) return;
-      recorded.add(key);
-      if (info.bvid && blockedLog.some((x) => x.bvid === info.bvid && x.src === "DOM")) return;
-      recordBlock(reason, info, "NET");
-    };
-    const removed = sources.reduce((count, { items, norm }) => count + filterVideoList(items, norm, record), 0);
-    if (sources.length) {
-      const kept = initialCount(sources);
-      health.initialKept += kept - (observedStates.get(state) || 0);
-      observedStates.set(state, kept);
-    }
-    return removed;
-  }
-  function installInitialStateHooks(onReady) {
-    const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
-    const process = (state) => {
-      try {
-        observeInitialMetadata(state);
-        if (!CONFIG.enabled || CONFIG.reviewMode) {
-          filterInitialState(state);
-          return;
-        }
-        const sources = initialVideoSources(state);
-        const needsGate = sources.some(({ items, norm = normFeedItem }) => items.some((it) => {
-          const info = norm(it);
-          if (!info) return false;
-          const verdict = immediateVerdict(info);
-          return !verdict || !!verdict.reason;
-        }));
-        if (!needsGate) {
-          filterInitialState(state);
-          return;
-        }
-        const started = Date.now();
-        const pageKey = location.pathname + location.search;
-        const home = isBilibiliHome();
-        const container = home ? HOME_RECOMMEND_CONTAINER : location.hostname === "search.bilibili.com" ? SEARCH_VIDEO_CONTAINER : VIDEO_CARD_SELECTORS.join(",");
-        pendingContainers.set(container, (pendingContainers.get(container) || 0) + 1);
-        const style = document.createElement("style");
-        style.textContent = `${container}{visibility:hidden!important}`;
-        (document.head || document.documentElement)?.appendChild(style);
-        let finished = false;
-        let mountTimer;
-        const mountedApp = () => document.querySelector("#app")?.__vue_app__ || document.querySelector("#i_cecream")?.__vue_app__;
-        const finish = () => {
-          if (finished) return;
-          finished = true;
-          clearTimeout(watchdog);
-          clearTimeout(mountTimer);
-          const app = mountedApp();
-          let live;
-          let removed = 0;
-          try {
-            if (app) {
-              live = piniaStateFromApp(app) || state;
-              removed = filterInitialState(live);
-              if (removed) notifyInitialState(live);
-            }
-          } catch (e) {
-            logErr("首屏状态过滤", e);
-          }
-          const release = () => queueMicrotask(() => {
-            const count = (pendingContainers.get(container) || 1) - 1;
-            if (count) pendingContainers.set(container, count);
-            else pendingContainers.delete(container);
-            try {
-              onReady();
-            } catch (e) {
-              logErr("首屏兜底扫描", e);
-            }
-            requestAnimationFrame(() => {
-              try {
-                onReady();
-              } finally {
-                style.remove();
-              }
-            });
-          });
-          const remaining = FILTER_WAIT_MS + 500 - (Date.now() - started);
-          if (removed && app && location.hostname === "search.bilibili.com" && location.pathname === "/video" && remaining > 0) {
-            const query = new URLSearchParams(location.search);
-            const version = ruleVersion;
-            Promise.resolve().then(() => replayInitialVideoSearch(app, live, {
-              keyword: query.get("keyword") || "",
-              page: Number(query.get("page") || 1),
-              waitMs: Math.min(500, remaining),
-              isCurrent: () => CONFIG.enabled && !CONFIG.reviewMode && ruleVersion === version && location.pathname + location.search === pageKey
-            })).then(release, release);
-          } else release();
-        };
-        const watchdog = setTimeout(finish, FILTER_WAIT_MS + 500);
-        const waitForMount = () => {
-          if (finished) return;
-          if (mountedApp()) finish();
-          else mountTimer = setTimeout(waitForMount, 20);
-        };
-        Promise.all(sources.map(({ items, norm }) => prepareVideoList(items, norm))).then(waitForMount, waitForMount);
-      } catch (e) {
-        logErr("首屏状态钩子", e);
-      }
-    };
-    for (const key of ["__pinia", "__INITIAL_STATE__"]) {
-      const descriptor = Object.getOwnPropertyDescriptor(W, key);
-      if (descriptor && (!descriptor.configurable || descriptor.get || descriptor.set)) continue;
-      let value = descriptor?.value;
-      try {
-        Object.defineProperty(W, key, {
-          configurable: true,
-          enumerable: descriptor?.enumerable ?? true,
-          get: () => value,
-          set: (next) => {
-            value = next;
-            process(next);
-          }
-        });
-        if (value) process(value);
-      } catch (e) {
-        logErr("installInitialStateHooks", e);
-      }
-    }
   }
 
   // src/home-review.ts
@@ -3539,10 +3399,12 @@
   var emptyContent = (child) => child == null || Array.isArray(child) && child.every(emptyContent) || child.type === /* @__PURE__ */ Symbol.for("v-cmt") || child.type === /* @__PURE__ */ Symbol.for("v-fgt") && Array.isArray(child.children) && child.children.every(emptyContent);
   function blocked(item) {
     if (!CONFIG.enabled || CONFIG.reviewMode) return false;
-    const info = normFeedItem(item);
-    if (!info) return false;
+    const normalized = normFeedItem(item);
+    if (!normalized) return false;
+    const info = completeHomeInfo(normalized);
     const v = dataVerdict(info.bvid, info.title, info.uid) || immediateVerdict(info);
     if (!v?.reason) return false;
+    health.homeGridFiltered = true;
     recordHomeBlock(v.reason, v.info, "NET");
     return true;
   }
@@ -3760,6 +3622,193 @@
     observer.observe(document, { childList: true, subtree: true });
     inspect();
     setTimeout(() => observer.disconnect(), 15e3);
+  }
+
+  // src/initial-data.ts
+  var pendingContainers = /* @__PURE__ */ new Map();
+  var observedStates = /* @__PURE__ */ new WeakMap();
+  function isInitialStatePending(card) {
+    if (!pendingContainers.size) return false;
+    for (const selector of pendingContainers.keys()) if (!card || card.closest(selector)) return true;
+    return false;
+  }
+  var unwrapState = (value) => value?.__v_isRef ? value.value : value;
+  function piniaStateFromApp(app) {
+    const provides = app?._context?.provides;
+    if (!provides) return null;
+    for (const key of Reflect.ownKeys(provides)) {
+      const stores = provides[key]?._s;
+      if (!stores || typeof stores.get !== "function") continue;
+      const state = {};
+      for (const name of ["feed", "searchResponse", "searchTypeResponse"]) {
+        const store = stores.get(name);
+        if (store) state[name] = store;
+      }
+      if (Object.keys(state).length) return state;
+    }
+    return null;
+  }
+  function notifyInitialState(state) {
+    for (const [storeName, field] of [["feed", "data"], ["searchResponse", "searchAllResponse"], ["searchTypeResponse", "searchTypeResponse"]]) {
+      const store = unwrapState(state?.[storeName]);
+      const current2 = store?.[field];
+      const value = unwrapState(current2);
+      if (!value || typeof value !== "object") continue;
+      if (current2?.__v_isRef) current2.value = { ...value };
+      else store[field] = { ...value };
+    }
+  }
+  function initialVideoSources(state) {
+    if (!state || typeof state !== "object") return [];
+    const feed = unwrapState(unwrapState(state.feed)?.data);
+    const recommendations = [feed?.recommend?.item, feed?.head?.recommend, state.recommendData?.item];
+    const candidates = [...recommendations, state.related, state.videoRelated, state.rankList, state.videoList];
+    const home = isBilibiliHome();
+    const sources = candidates.filter(Array.isArray).map((items) => ({ items, home: home && recommendations.includes(items) }));
+    sources.push(...searchVideoSources(unwrapState(unwrapState(state.searchResponse)?.searchAllResponse)));
+    sources.push(...searchVideoSources(unwrapState(unwrapState(state.searchTypeResponse)?.searchTypeResponse)));
+    const seen = /* @__PURE__ */ new Set();
+    return sources.filter(({ items }) => !seen.has(items) && !!seen.add(items));
+  }
+  var initialCount = (sources) => new Set(sources.flatMap(({ items }) => items.map((it) => it?.bvid || it))).size;
+  function filterInitialState(state) {
+    observeInitialMetadata(state);
+    const sources = initialVideoSources(state);
+    if (sources.length && !observedStates.has(state)) {
+      health.initialParsed++;
+      health.initialItems += initialCount(sources);
+    }
+    const recorded = /* @__PURE__ */ new Set();
+    const home = isBilibiliHome();
+    const record = (reason, info) => {
+      if (!info) return;
+      if (home) return recordHomeBlock(reason, info, "NET");
+      const key = info.bvid || info.uid + ":" + info.title;
+      if (recorded.has(key)) return;
+      recorded.add(key);
+      if (info.bvid && blockedLog.some((x) => x.bvid === info.bvid && x.src === "DOM")) return;
+      recordBlock(reason, info, "NET");
+    };
+    let removed = 0;
+    for (const source of sources) {
+      if (source.home) rememberHomeItems(source.items);
+      else removed += filterVideoList(source.items, source.norm, record);
+    }
+    if (sources.length) {
+      const kept = initialCount(sources);
+      health.initialKept += kept - (observedStates.get(state) || 0);
+      observedStates.set(state, kept);
+    }
+    return removed;
+  }
+  function installInitialStateHooks(onReady) {
+    const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
+    const process = (state) => {
+      try {
+        observeInitialMetadata(state);
+        if (!CONFIG.enabled || CONFIG.reviewMode) {
+          filterInitialState(state);
+          return;
+        }
+        const sources = initialVideoSources(state);
+        const needsGate = sources.some(({ items, norm = normFeedItem }) => items.some((it) => {
+          const info = norm(it);
+          if (!info) return false;
+          const verdict = immediateVerdict(info);
+          return !verdict || !!verdict.reason;
+        }));
+        if (!needsGate) {
+          filterInitialState(state);
+          return;
+        }
+        const started = Date.now();
+        const pageKey = location.pathname + location.search;
+        const home = isBilibiliHome();
+        const container = home ? HOME_RECOMMEND_CONTAINER : location.hostname === "search.bilibili.com" ? SEARCH_VIDEO_CONTAINER : VIDEO_CARD_SELECTORS.join(",");
+        pendingContainers.set(container, (pendingContainers.get(container) || 0) + 1);
+        const style = document.createElement("style");
+        style.textContent = `${container}{visibility:hidden!important}`;
+        (document.head || document.documentElement)?.appendChild(style);
+        let finished = false;
+        let mountTimer;
+        const mountedApp = () => document.querySelector("#app")?.__vue_app__ || document.querySelector("#i_cecream")?.__vue_app__;
+        const finish = () => {
+          if (finished) return;
+          finished = true;
+          clearTimeout(watchdog);
+          clearTimeout(mountTimer);
+          const app = mountedApp();
+          let live;
+          let removed = 0;
+          try {
+            if (app) {
+              live = piniaStateFromApp(app) || state;
+              removed = filterInitialState(live);
+              if (removed) notifyInitialState(live);
+              if (home) refreshHomeGrid();
+            }
+          } catch (e) {
+            logErr("首屏状态过滤", e);
+          }
+          const release = () => queueMicrotask(() => {
+            const count = (pendingContainers.get(container) || 1) - 1;
+            if (count) pendingContainers.set(container, count);
+            else pendingContainers.delete(container);
+            try {
+              onReady();
+            } catch (e) {
+              logErr("首屏兜底扫描", e);
+            }
+            requestAnimationFrame(() => {
+              try {
+                onReady();
+              } finally {
+                style.remove();
+              }
+            });
+          });
+          const remaining = FILTER_WAIT_MS + 500 - (Date.now() - started);
+          if (removed && app && location.hostname === "search.bilibili.com" && location.pathname === "/video" && remaining > 0) {
+            const query = new URLSearchParams(location.search);
+            const version = ruleVersion;
+            Promise.resolve().then(() => replayInitialVideoSearch(app, live, {
+              keyword: query.get("keyword") || "",
+              page: Number(query.get("page") || 1),
+              waitMs: Math.min(500, remaining),
+              isCurrent: () => CONFIG.enabled && !CONFIG.reviewMode && ruleVersion === version && location.pathname + location.search === pageKey
+            })).then(release, release);
+          } else release();
+        };
+        const watchdog = setTimeout(finish, FILTER_WAIT_MS + 500);
+        const waitForMount = () => {
+          if (finished) return;
+          if (mountedApp()) finish();
+          else mountTimer = setTimeout(waitForMount, 20);
+        };
+        Promise.all(sources.map(({ items, norm }) => prepareVideoList(items, norm))).then(waitForMount, waitForMount);
+      } catch (e) {
+        logErr("首屏状态钩子", e);
+      }
+    };
+    for (const key of ["__pinia", "__INITIAL_STATE__"]) {
+      const descriptor = Object.getOwnPropertyDescriptor(W, key);
+      if (descriptor && (!descriptor.configurable || descriptor.get || descriptor.set)) continue;
+      let value = descriptor?.value;
+      try {
+        Object.defineProperty(W, key, {
+          configurable: true,
+          enumerable: descriptor?.enumerable ?? true,
+          get: () => value,
+          set: (next) => {
+            value = next;
+            process(next);
+          }
+        });
+        if (value) process(value);
+      } catch (e) {
+        logErr("installInitialStateHooks", e);
+      }
+    }
   }
 
   // src/home-refresh.ts
@@ -4308,6 +4357,7 @@
       return;
     }
     if (card.closest(SWIPE_BANNER)) return;
+    if (isBilibiliHome() && info.bvid) info = completeHomeInfo(info);
     if (CONFIG.reviewMode && info.bvid) noteHomeReviewCard(card, info.bvid);
     if (!recognizedCards.has(card)) {
       recognizedCards.add(card);
@@ -5338,6 +5388,8 @@
   // src/ui/panel.styles.ts
   GM_addStyle(`
     .bfb-gutter-fix > *{margin-right:0 !important}
+    /* 首页按断点用 nth-child 隐藏头部尾卡。审查时让完整视频序列参与原网格排版。 */
+    .recommended-container_floor-aside > .container:has(.bfb-review) > .feed-card:has(.bili-video-card){display:block!important}
     .bfb-review{outline:2px solid #fb7299 !important;outline-offset:-2px;border-radius:8px;position:relative !important}
     .bfb-tag{position:absolute;top:6px;left:6px;z-index:9;display:flex;align-items:center;gap:6px;background:rgba(251,114,153,.95);color:#fff;border-radius:8px;padding:3px 6px;font-size:11px;font-family:system-ui,Arial;box-shadow:0 2px 6px rgba(0,0,0,.25)}
     .bfb-tag .rs{white-space:nowrap;max-width:160px;overflow:hidden;text-overflow:ellipsis}
@@ -5983,7 +6035,7 @@
       <div class="switch"><input type="checkbox" id="bfb-fuzzy"> 反绕过模糊匹配（「原 神」「原.神」同样拦截；隐形字符始终拦截）</div>
       <div class="switch"><input type="checkbox" id="bfb-trad"> 简繁归一（规则写「原神」也能拦住繁体标题；单向繁→简）</div>
       <div class="switch"><input type="checkbox" id="bfb-debug"> 调试模式（控制台逐卡打印拦截 / 放行原因；并在「工具 → 运行自检」里记录耗时）</div>
-      <div class="hint">所有开关与规则<b>即时生效</b>，无需保存。<b>审查模式</b>会让拦截层停止在数据层删项以便核对，切换后建议刷新页面。想让视频真正从推荐流消失请用<b>拉黑</b>。</div>`;
+      <div class="hint">所有开关与规则<b>即时生效</b>，无需保存。开启<b>审查模式</b>后，首页会按原顺序显示当前推荐中的命中视频，关闭后恢复过滤。其他页面如需核对先前过滤的内容，请开启审查后刷新。</div>`;
       host.appendChild(sw);
       bindControl(sw, "bfb-enabled", CONFIG, "enabled", {
         after: () => {

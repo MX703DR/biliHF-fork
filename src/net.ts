@@ -1,5 +1,5 @@
 // 网络拦截层（数据层过滤，主路径）：hook fetch / XHR，被动过滤 B 站自身请求的 JSON 列表，
-// 把命中规则的项从数组删掉，让页面只渲染保留项；进阶规则也在响应交给页面之前完成。
+// 首页保留完整推荐供 Vue 可逆过滤；其它页面删除命中项。进阶规则在响应交给页面之前完成。
 import { CONFIG } from './config';
 import { log, logErr } from './logging';
 import { normDynamicItem, normFeedItem } from './cardinfo';
@@ -11,6 +11,7 @@ import { filterCommentJson, isCommentUrl } from './comment-data';
 import { installXhrHooks } from './net-xhr';
 import { isMetadataUrl, observeMetadata } from './metadata-cache';
 import { isBilibiliHome } from './page';
+import { rememberHomeItems } from './home-feed';
 
 // 接口注册：re=URL 匹配，get=从 data 里取出可过滤的数组（就地 splice 即生效）。
 // norm=把该接口的列表项归一成 CardInfo；不填则用 normFeedItem（推荐流那套扁平字段）。
@@ -144,7 +145,7 @@ export async function prepareVideoList(arr: any[], norm: (it: any) => CardInfo |
 
 // 就地过滤一个已解析的 JSON 响应：命中项从 json.data 的数组里原地 splice 删除。
 // 返回删除条数（0 表示未改动），调用方据此决定是否需要重建响应/重序列化。
-export function filterFeedJson(url: string, json: any): number {
+export function filterFeedJson(url: string, json: any, preserveHome = false): number {
   if (!json || json.code !== 0 || !json.data) return 0;
   const hook = findFeedHook(url);
   if (!hook) return 0;
@@ -158,14 +159,15 @@ export function filterFeedJson(url: string, json: any): number {
   let removed = 0;
   for (const { items, norm } of sources) {
     for (const it of items) if (it?.stat?.like != null || it?.stats?.like != null) health.feedLikes++;
-    removed += filterVideoList(items, norm);
+    if (preserveHome) rememberHomeItems(items);
+    else removed += filterVideoList(items, norm);
     health.feedKept += items.length;
   }
   if (removed) log(`拦截层 删除 ${removed} 项 @ ${url.split('?')[0]}`);
   return removed;
 }
 
-export async function filterFeedJsonAsync(url: string, json: any): Promise<number> {
+export async function filterFeedJsonAsync(url: string, json: any, preserveHome = false): Promise<number> {
   if (!json || json.code !== 0 || !json.data) return 0;
   const hook = findFeedHook(url);
   if (!hook) return 0;
@@ -173,7 +175,7 @@ export async function filterFeedJsonAsync(url: string, json: any): Promise<numbe
   if (!sources.length) return 0;
   await Promise.all(sources.map(({ items, norm }) => prepareVideoList(items, norm)));
   // 配置可能在取数期间改变；最终提交仍走当前规则，不使用旧版本的异步命中。
-  return filterFeedJson(url, json);
+  return filterFeedJson(url, json, preserveHome);
 }
 
 // 可插拔网络管线（以「JSON 原地过滤」为中心，fetch 与 XHR 共用一套）。
@@ -258,7 +260,11 @@ function discardStaleHomeFeed(json: any, context: unknown, note = true): number 
 }
 
 // 注册唯一的内容过滤 postFn（即 filterFeedJson）；以后新增过滤器只需再 addPost 一条。
-NET.addPost(filterFeedJson, filterFeedJsonAsync);
+// 仅首页原生推荐推迟到 VNode 阶段删项。这里 splice 会永久丢掉未创建过 DOM 的分页卡片。
+NET.addPost(
+  (url, json) => filterFeedJson(url, json, homeRequestContext(url) !== undefined),
+  (url, json) => filterFeedJsonAsync(url, json, homeRequestContext(url) !== undefined),
+);
 NET.addPost(filterCommentJson);
 NET.addPost((url, json) => { observeMetadata(url, json); return 0; });
 // 注册「增大首页推荐请求数」preFn（默认关，opt-in）：拦截层会删项，调大 ps 可让信息流删后仍饱满。

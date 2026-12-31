@@ -3,6 +3,10 @@ import { CONFIG, DEFAULT_CONFIG } from '../src/config';
 import { rebuildRules } from '../src/match/engine';
 import { installNetworkHooks, filterFeedJson, advanceHomeFeedEpoch } from '../src/net';
 import { health } from '../src/health';
+import { adaptHomeRender } from '../src/home-grid';
+import { completeHomeInfo } from '../src/home-feed';
+import { normFeedItem } from '../src/cardinfo';
+import { immediateVerdict } from '../src/video-filter';
 const url = 'https://api.bilibili.com/x/web-interface/popular?pn=1';
 beforeEach(() => { Object.assign(CONFIG, structuredClone(DEFAULT_CONFIG)); CONFIG.block.keywords.push('屏蔽词'); rebuildRules(); });
 afterEach(() => vi.unstubAllGlobals());
@@ -18,6 +22,31 @@ function setup(r: Response) {
   return { W, fetch };
 }
 describe('fetch 响应契约', () => {
+  it.each([3, 4])('首页原生推荐 fresh_type=%i 保留命中项供审查，关闭后按原顺序重新过滤', async (type) => {
+    CONFIG.block.minLikes = 10; rebuildRules();
+    const item = ['保留甲', '屏蔽词甲', '低赞', '保留乙', '屏蔽词乙'].map((title, index) => ({
+      title, bvid: 'BV1review' + type + index, stat: { like: index === 2 ? 3 : 30 },
+    }));
+    const raw = response({ code: 0, data: { item, cursor: '原生游标' } });
+    const h = setup(raw);
+    const res = await h.W.fetch('https://api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd?fresh_type=' + type);
+    expect(res).toBe(raw);
+    const { data } = await res.json();
+    expect(data).toEqual({ item, cursor: '原生游标' });
+    const slot = adaptHomeRender({ __v_isVNode: true, type: {}, children: { default: () =>
+      data.item.map((info: any) => ({ __v_isVNode: true, type: { __name: 'FeedCard' }, props: { info } })) } });
+    const shown = () => slot.children.default().map((node: any) => node.props.info);
+    for (let round = 0; round < 2; round++) {
+      expect(shown()).toEqual([item[0], item[3]]);
+      CONFIG.reviewMode = true; rebuildRules();
+      expect(shown()).toEqual(item);
+      const reasons = shown().map(({ bvid, title }: any) => immediateVerdict(completeHomeInfo(normFeedItem({ bvid, title })!))?.reason);
+      expect(reasons).toEqual([null, '关键词:屏蔽词', '点赞<10', null, '关键词:屏蔽词']);
+      CONFIG.reviewMode = false; rebuildRules();
+    }
+    expect(shown()).toEqual([item[0], item[3]]);
+    expect(h.fetch).toHaveBeenCalledOnce();
+  });
   it('下载等待 / 正常完成 / 网络错误都正确结算在途计数', async () => {
     let resolve!: (r: Response) => void;
     const W = { fetch: (_url?: unknown) => new Promise<Response>(r => { resolve = r; }), Response, Headers, DOMException };

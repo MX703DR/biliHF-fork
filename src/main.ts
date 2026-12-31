@@ -27,9 +27,9 @@ import { onContextMenu, onCardHover, hideHoverBtn, closeCtxMenu } from './ui/men
 import { openPanel, refreshPanelIfOpen, refreshStatsIfOpen } from './ui/panel';
 /*
  * 架构（拦截优先 + DOM 兜底）：
- *   1. 拦截层（主）：document-start hook fetch/XHR，把命中规则的项从响应 JSON 里删掉——
+ *   1. 拦截层（主）：document-start hook fetch/XHR，首页保留原列表，在 Vue patch 前过滤，其它页面过滤响应 JSON。
  *      默认只用原生响应与本地元数据缓存；明确授权的补充取数也在响应交还前完成，不改 WBI 签名。
- *   2. SSR 首屏在绘制前判定，hydrate 后通过原生 store 合批提交；DOM 仅兜底和重判已显示卡片。
+ *   2. SSR 首屏在绘制前判定，hydrate 后按页面类型处理；DOM 仅兜底和重判已显示卡片。
  *   3. 两层共用同一套 matchRule + 维度注册表，数据源不同、判定一致。
  *   4. 一键拉黑写入账号黑名单，刷新后不再被推荐。
  */

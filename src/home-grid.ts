@@ -7,6 +7,8 @@ import { recordHomeBlock, resetHomeCounts } from './stats';
 import { logErr } from './logging';
 import { isBilibiliHome } from './page';
 import { pruneHomeReview } from './home-review';
+import { completeHomeInfo } from './home-feed';
+import { health } from './health';
 
 const NAMES = new Set(['RecommendContainer_FloorAside', 'RecommendContainer_Overseas']);
 const CARD_NAMES = new Set(['FeedCard', 'BiliVideoCard', 'BiliLiveCard']);
@@ -39,10 +41,12 @@ const emptyContent = (child: any): boolean => child == null ||
 function blocked(item: any): boolean {
   // Vue 可能继续调用上一轮保存的插槽闭包，必须按调用时的模式判定。
   if (!CONFIG.enabled || CONFIG.reviewMode) return false;
-  const info = normFeedItem(item);
-  if (!info) return false;
+  const normalized = normFeedItem(item);
+  if (!normalized) return false;
+  const info = completeHomeInfo(normalized);
   const v = dataVerdict(info.bvid, info.title, info.uid) || immediateVerdict(info);
   if (!v?.reason) return false;
+  health.homeGridFiltered = true;
   recordHomeBlock(v.reason, v.info, 'NET');
   return true;
 }

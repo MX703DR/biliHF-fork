@@ -1,4 +1,4 @@
-// B站 SSR 首屏：先判定并暂缓显示，hydrate 后通过真实 Pinia 响应式数组一次提交。
+// SSR 首屏：先判定并暂缓显示。首页保留 Pinia 原数组，在 Vue patch 前过滤。
 // 不能在 hydrate 前删状态却留下旧 HTML，否则 Vue 会把旧标题/链接接到错误的列表项上。
 import { normFeedItem } from './cardinfo';
 import { filterVideoList, prepareVideoList, searchVideoSources } from './net';
@@ -13,6 +13,8 @@ import { replayInitialVideoSearch } from './initial-search';
 import { HOME_RECOMMEND_CONTAINER, SEARCH_VIDEO_CONTAINER, VIDEO_CARD_SELECTORS } from './selectors';
 import { observeInitialMetadata } from './metadata-cache';
 import { isBilibiliHome } from './page';
+import { rememberHomeItems } from './home-feed';
+import { refreshHomeGrid } from './home-grid';
 
 const pendingContainers = new Map<string, number>();
 const observedStates = new WeakMap<object, number>();
@@ -50,11 +52,14 @@ export function notifyInitialState(state: any): void {
   }
 }
 
-function initialVideoSources(state: any): VideoSource[] {
+type InitialSource = VideoSource & { home?: boolean };
+function initialVideoSources(state: any): InitialSource[] {
   if (!state || typeof state !== 'object') return [];
   const feed = unwrapState(unwrapState(state.feed)?.data);
-  const candidates = [feed?.recommend?.item, feed?.head?.recommend, state.recommendData?.item, state.related, state.videoRelated, state.rankList, state.videoList];
-  const sources: VideoSource[] = candidates.filter(Array.isArray).map((items) => ({ items }));
+  const recommendations = [feed?.recommend?.item, feed?.head?.recommend, state.recommendData?.item];
+  const candidates = [...recommendations, state.related, state.videoRelated, state.rankList, state.videoList];
+  const home = isBilibiliHome();
+  const sources: InitialSource[] = candidates.filter(Array.isArray).map(items => ({ items, home: home && recommendations.includes(items) }));
   sources.push(...searchVideoSources(unwrapState(unwrapState(state.searchResponse)?.searchAllResponse)));
   sources.push(...searchVideoSources(unwrapState(unwrapState(state.searchTypeResponse)?.searchTypeResponse)));
   const seen = new Set<any[]>();
@@ -86,7 +91,11 @@ export function filterInitialState(state: any): number {
     if (info.bvid && blockedLog.some((x) => x.bvid === info.bvid && x.src === 'DOM')) return;
     recordBlock(reason, info, 'NET');
   };
-  const removed = sources.reduce((count, { items, norm }) => count + filterVideoList(items, norm, record), 0);
+  let removed = 0;
+  for (const source of sources) {
+    if (source.home) rememberHomeItems(source.items);
+    else removed += filterVideoList(source.items, source.norm, record);
+  }
   if (sources.length) {
     const kept = initialCount(sources);
     health.initialKept += kept - (observedStates.get(state) || 0);
@@ -132,6 +141,7 @@ export function installInitialStateHooks(onReady: () => void): void {
             live = piniaStateFromApp(app) || state;
             removed = filterInitialState(live);
             if (removed) notifyInitialState(live);
+            if (home) refreshHomeGrid(); // 异步判定可能晚于首次挂载，开闸前按最新结果渲染。
           }
         } catch (e) { logErr('首屏状态过滤', e); }
         // 先让 Vue 的更新微任务移除命中项，再扫描和揭开临时闸门。页面加载失败时不破坏尚未 hydrate 的快照。
