@@ -95,7 +95,9 @@ export function startScanner(): void {
         }
       }
       // 首页轮播、计时、角标、设置面板等变动无需再把整页骨架重扫一遍。
-      if (!touched && !changedCards.size) return;
+      // 已有卡片的局部变化已在 inspectChangedCard 处理。悬停预览、角标变化
+      // 不应让首页每 250ms 遍历主文档、所有影子树和未加载的骨架。
+      if (!touched && (home || !changedCards.size)) return;
       // 不在这里做全文档 harvest：attachShadow 已被 hook，新建的 root 当场入表。
       scheduler.request();
     })
@@ -114,7 +116,7 @@ export function startScanner(): void {
   setShadowRootHandler((root) => {
     const target = root.host && isCommentTag(root.host.tagName) ? cmtObserver : observer;
     try {
-      target.observe(root, target === observer ? observeOptions : { childList: true, subtree: true });
+      target.observe(root, target === observer ? observeOptions : { childList: true, subtree: true, characterData: true });
     } catch (e) {
       /* 个别 root 观察失败不影响其它 */
     }

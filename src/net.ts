@@ -6,7 +6,7 @@ import { normDynamicItem, normFeedItem } from './cardinfo';
 import type { CardInfo } from './cardinfo';
 import { recordBlock } from './stats';
 import { health } from './health';
-import { dataVerdict, evaluateVideo, FILTER_WAIT_MS, immediateVerdict } from './video-filter';
+import { evaluateVideo, FILTER_WAIT_MS, sourceVerdict } from './video-filter';
 import { filterCommentJson, isCommentUrl } from './comment-data';
 import { installXhrHooks } from './net-xhr';
 import { isMetadataUrl, observeMetadata } from './metadata-cache';
@@ -106,7 +106,7 @@ export function filterVideoList(arr: any[], norm: (it: any) => CardInfo | null =
     const item = arr[i];
     try {
       const info = norm(item);
-      const verdict = info && (dataVerdict(info.bvid, info.title, info.uid) || immediateVerdict(info));
+      const verdict = info && sourceVerdict(info);
       if (verdict?.reason) {
         record(verdict.reason, verdict.info);
         if (first < 0) first = i;
@@ -130,7 +130,7 @@ export function filterVideoList(arr: any[], norm: (it: any) => CardInfo | null =
 
 /** 整批判定完成后一次提交，不边取标签边把条目一张张交给页面。保留原数组身份、分页游标和顺序。 */
 export async function prepareVideoList(arr: any[], norm: (it: any) => CardInfo | null = normFeedItem): Promise<void> {
-  if (!CONFIG.enabled || CONFIG.reviewMode) return;
+  if (!CONFIG.enabled || CONFIG.reviewMode || !CONFIG.apiFilters) return;
   const deadline = Date.now() + FILTER_WAIT_MS;
   health.pendingFilters++;
   try { await Promise.all(arr.map(async (item) => {
@@ -168,6 +168,8 @@ export function filterFeedJson(url: string, json: any, preserveHome = false): nu
 }
 
 export async function filterFeedJsonAsync(url: string, json: any, preserveHome = false): Promise<number> {
+  // 普通规则直接走同步提交，省去逐项 Promise 和第二遍列表解析。
+  if (!CONFIG.enabled || CONFIG.reviewMode || !CONFIG.apiFilters) return filterFeedJson(url, json, preserveHome);
   if (!json || json.code !== 0 || !json.data) return 0;
   const hook = findFeedHook(url);
   if (!hook) return 0;
@@ -269,7 +271,7 @@ NET.addPost(filterCommentJson);
 NET.addPost((url, json) => { observeMetadata(url, json); return 0; });
 // 注册「增大首页推荐请求数」preFn（默认关，opt-in）：拦截层会删项，调大 ps 可让信息流删后仍饱满。
 NET.addPre((url) => {
-  if (!CONFIG.boostFeedLoad) return;
+  if (!CONFIG.enabled || !CONFIG.boostFeedLoad) return;
   if (RCMD_RE.test(url) && /[?&]ps=\d+/.test(url)) {
     return url.replace(/([?&]ps=)\d+/, '$1' + 30);
   }

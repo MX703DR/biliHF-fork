@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { CONFIG, DEFAULT_CONFIG } from '../src/config';
 import { rebuildRules } from '../src/match/engine';
-import { readCmt, matchComment, asCommentHost, resolveReplyTarget } from '../src/comments';
+import { readCmt, matchComment, asCommentHost, resolveReplyTarget, scanComments } from '../src/comments';
+import { commentRoots } from '../src/shadow';
 import type { CmtInfo, CommentHost } from '../src/comments';
 import { h, El } from './helpers/dom';
 
@@ -13,6 +14,39 @@ function reset() {
   rebuildRules();
 }
 beforeEach(reset);
+
+it('复用评论宿主时撤销旧隐藏，原地更新、UP 身份迟到和空壳均能恢复原生样式', () => {
+  CONFIG.comment.collapse = false;
+  CONFIG.comment.userNames.push('屏蔽用户');
+  rebuildRules();
+  const props = new Map([['display', 'flex'], ['outline', 'solid']]);
+  const el = {
+    tagName: 'BILI-COMMENT-THREAD-RENDERER', isConnected: true, title: '原生标题',
+    __data: { rpid: 1, member: { mid: '8', uname: '屏蔽用户' } },
+    style: {
+      getPropertyValue: (k: string) => props.get(k) || '', getPropertyPriority: () => '',
+      setProperty: (k: string, v: string) => props.set(k, v), removeProperty: (k: string) => props.delete(k),
+    },
+    removeAttribute() { this.title = ''; },
+  };
+  const root = { host: el } as unknown as ShadowRoot;
+  commentRoots.add(root);
+  try {
+    scanComments(); expect(props.get('display')).toBe('none');
+    el.__data.member.uname = '路人';
+    scanComments(); expect(props.get('display')).toBe('flex');
+    el.__data = { rpid: 2, member: { mid: '9', uname: '屏蔽用户' } };
+    scanComments(); expect(props.get('display')).toBe('none');
+    Object.assign(el, { __upMid: 9 });
+    scanComments(); expect(props.get('display')).toBe('flex');
+    Object.assign(el, { __upMid: 10 });
+    scanComments(); expect(props.get('display')).toBe('none');
+    Object.assign(el, { __data: undefined });
+    scanComments(); expect(props.get('display')).toBe('flex');
+    CONFIG.comment.enabled = false;
+    scanComments(); expect(props.get('outline')).toBe('solid'); expect(el.title).toBe('原生标题');
+  } finally { commentRoots.delete(root); }
+});
 
 // 造一个评论宿主替身：只带 readCmt 会读的那几个字段。
 type HostStub = Partial<Pick<CommentHost, '__data' | '__upMid' | '__user'>>;

@@ -187,6 +187,7 @@ export function deepMerge(base: Record<string, any>, override: any): Record<stri
   for (const k of Object.keys(override || {})) {
     if (UNSAFE_KEYS.has(k)) continue;
     const v = override[k];
+    if (base[k] === v) continue;
     if (Array.isArray(v) && Array.isArray(base[k])) {
       base[k].length = 0;
       for (const x of v) base[k].push(x); // 不用 push(...v)：名单可达数万条，展开会撑爆参数表
@@ -356,7 +357,7 @@ export function restoreBackup(b: ConfigBackup): boolean {
     const cur = GM_getValue(STORE_KEY, null);
     if (typeof cur === 'string') pushBackup(cur, 'restore', countRules(readJson(STORE_KEY)));
     GM_setValue(STORE_KEY, raw);
-    deepMerge(CONFIG, loadConfig());
+    adoptRules(loadConfig());
     baseSnapshot = snapshotConfig();
     return true;
   } catch (e) {
@@ -397,7 +398,15 @@ function stripStats(src: any): Record<string, any> {
 
 /** 本页「与存储一致」的那一份快照（不含高频字段，它们不走这条路）。 */
 function snapshotConfig(): Record<string, any> {
-  return stripStats(structuredClone(CONFIG));
+  return structuredClone(stripStats(CONFIG));
+}
+
+// 规则同步和恢复都保留面板绑定的对象。停用表的空列表会删键，普通深合并无法传播删除。
+function adoptRules(next: Record<string, any>): void {
+  for (const path of Object.keys(CONFIG.disabled)) {
+    if (!Object.prototype.hasOwnProperty.call(next.disabled || {}, path)) delete CONFIG.disabled[path];
+  }
+  deepMerge(CONFIG, stripStats(next));
 }
 
 // 名单按**集合**合并：本页新增的加进去、本页删掉的删出去，其余保留对面的（顺序以存储那份为准）。
@@ -442,7 +451,11 @@ function threeWayMerge(base: any, mine: any, theirs: any): Record<string, any> {
     const b = base ? base[k] : undefined;
     const m = mine ? mine[k] : undefined;
     const t = theirs ? theirs[k] : undefined;
-    if (Array.isArray(m) && Array.isArray(t)) out[k] = mergeList(Array.isArray(b) ? b : [], m, t);
+    if (Array.isArray(b) && (m === undefined || t === undefined) && Array.isArray(m ?? t)) {
+      // 一边启用了最后一条停用规则（删键），另一边又停用了新条目。
+      const list = mergeList(b, m ?? [], t ?? []);
+      if (list.length) out[k] = list;
+    } else if (Array.isArray(m) && Array.isArray(t)) out[k] = mergeList(Array.isArray(b) ? b : [], m, t);
     else if (m && typeof m === 'object' && !Array.isArray(m) && t && typeof t === 'object' && !Array.isArray(t))
       out[k] = threeWayMerge(b, m, t);
     // 键的「消失」有两种含义，靠 base 区分：base 里没有 = 对方新增的，收下；base 里有 = 本页删的，别捡回来。
@@ -482,7 +495,7 @@ function saveConfigInner(): void {
       notify(`⚠ 规则条数从 ${before} 降到 ${after}。若非你本人操作，可在「工具 → 🗂 配置备份」里恢复。`);
     }
   }
-  deepMerge(CONFIG, merged);
+  adoptRules(merged);
   GM_setValue(STORE_KEY, JSON.stringify(merged));
   baseSnapshot = structuredClone(merged);
   // 顺带落盘高频那份：存储拆成两个键，但对调用方来说「存一下」就该存全部，
@@ -529,7 +542,7 @@ export function installConfigSync(onAdopt: () => void): void {
       // 用 deepMerge 就地并入，而不是 Object.assign(CONFIG, fresh)：后者会把 CONFIG.block /
       // CONFIG.comment 换成新对象，而面板的输入框在渲染时就绑定了这些**对象引用**，
       // 换掉之后用户再改设置就写进了脱钩的旧对象，看得见改不生效。
-      deepMerge(CONFIG, loadConfig());
+      adoptRules(loadConfig());
       // 采纳之后本页与存储一致：重置合并基准，否则下一次存盘会把刚采纳的内容当成「本页的改动」，
       // 反过来把对面之后的删除又顶回去。
       baseSnapshot = snapshotConfig();

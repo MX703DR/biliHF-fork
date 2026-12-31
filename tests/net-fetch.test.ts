@@ -22,6 +22,15 @@ function setup(r: Response) {
   return { W, fetch };
 }
 describe('fetch 响应契约', () => {
+  it('同一 BV 从广告位回到普通推荐时清除旧广告属性，继续保留原始点赞数', () => {
+    const feed = 'https://api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd?fresh_type=3';
+    const item = { bvid: 'BV1oldpromoted', title: '稿件' };
+    const apply = (data: object) => filterFeedJson(feed, { code: 0, data: { item: [data] } }, true);
+    apply({ ...item, goto: 'ad', stat: { like: 99 } });
+    expect(completeHomeInfo(normFeedItem(item)!).isAd).toBe(true);
+    apply({ ...item, goto: 'av' });
+    expect(completeHomeInfo(normFeedItem(item)!)).toMatchObject({ isAd: false, likes: 99 });
+  });
   it.each([3, 4])('首页原生推荐 fresh_type=%i 保留命中项供审查，关闭后按原顺序重新过滤', async (type) => {
     CONFIG.block.minLikes = 10; rebuildRules();
     const item = ['保留甲', '屏蔽词甲', '低赞', '保留乙', '屏蔽词乙'].map((title, index) => ({

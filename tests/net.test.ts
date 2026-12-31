@@ -301,6 +301,12 @@ describe('rewriteRequestUrl：不改写已签名(WBI)请求', () => {
     const url = 'https://api.bilibili.com/x/web-interface/index/top/feed/rcmd?ps=12';
     expect(rewriteRequestUrl(url)).toBe(url);
   });
+
+  it('暂停插件时保留原生推荐数量', () => {
+    CONFIG.enabled = false;
+    try { expect(rewriteRequestUrl(RCMD)).toBe(RCMD); }
+    finally { CONFIG.enabled = true; }
+  });
 });
 
 describe('FEED_HOOKS 注册表本身', () => {

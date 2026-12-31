@@ -1,6 +1,6 @@
 // 评论隐藏模式在响应数据中删项；折叠/审查模式保留原文，以支持手动展开，交给绘制前扫描。
 import { CONFIG } from './config';
-import { matchComment, readCmtData, resolveReplyTarget } from './comments';
+import { matchComment, readCmtData } from './comments';
 import { recordBlock } from './stats';
 import { capMapSet } from './util';
 
@@ -20,7 +20,10 @@ export function filterCommentJson(url: string, json: any): number {
     for (const d of arr) {
       if (!d || typeof d !== 'object') continue;
       if (pinned) pinnedItems.add(d);
-      if (d.rpid != null && d.member?.uname) capMapSet(authors, scope + ':' + d.rpid, String(d.member.uname).trim(), 3000);
+      const rpid = d.rpid_str || d.rpid;
+      if (CONFIG.comment.hideRepliesToBlockedUsers && rpid != null && d.member?.uname) {
+        capMapSet(authors, scope + ':' + rpid, String(d.member.uname).trim(), 3000);
+      }
       visit(d.replies);
     }
   };
@@ -32,8 +35,6 @@ export function filterCommentJson(url: string, json: any): number {
   for (const [key, d] of Object.entries(data.top || {})) {
     if (d && typeof d === 'object') { const arr = [d]; topSlots.push({ key, list: arr }); visit(arr, true); }
   }
-  const replyAuthors = new Map<string, string>();
-  for (const [key, name] of authors) if (key.startsWith(scope + ':')) replyAuthors.set(key.slice(scope.length + 1), name);
   let removed = 0;
   const recorded = new Set<string>();
   const selfMid = typeof document !== 'undefined' ? document.cookie.match(/(?:^|;\s*)DedeUserID=(\d+)/)?.[1] : '';
@@ -47,7 +48,9 @@ export function filterCommentJson(url: string, json: any): number {
       const c = readCmtData(d, context);
       if (pinnedItems.has(d)) c.isUpTop = true; // 只补判定上下文，不改 B站原始 reply_control。
       const isSub = !!c.parentId && String(c.parentId) !== '0';
-      c.replyToUname = resolveReplyTarget(c, replyAuthors);
+      if (isSub && CONFIG.comment.hideRepliesToBlockedUsers) {
+        c.replyToUname = authors.get(scope + ':' + c.parentId) || c.replyToUname;
+      }
       // 回复接口可能缺视频 UP 上下文；不能把「保护 UP」关闭掉来追求提前删除。
       if (CONFIG.comment.allowUp && context.upMid == null) continue;
       // 登录用户信息未提供时，把自己/提到自己的评论留给组件的 __user 判定。

@@ -7,7 +7,7 @@ import { COMMENT_BOTS, COMMENT_AD_RE } from './constants';
 import { lc, textHit } from './match/normalize';
 import { M, ruleVersion } from './match/engine';
 import { commentRoots, shadowRoots } from './shadow';
-import { hideEl, showEl, isHidden } from './hide';
+import { hideEl, showEl } from './hide';
 import { recordBlock } from './stats';
 import { log, safe } from './logging';
 import { COMMENT_TAGS, isCommentTag } from './selectors';
@@ -27,6 +27,8 @@ interface CmtContent {
   members?: CmtMember[]; // 评论里 @ 到的人（用于「召唤 AI」判定）
 }
 export interface CmtData {
+  rpid_str?: string;
+  parent_str?: string;
   rpid?: string | number;
   parent?: string | number;
   mid?: string | number;
@@ -44,10 +46,8 @@ export interface CommentHost extends HTMLElement {
   __user?: { uname?: string }; // 当前登录用户（可能缺）
   __bfbCmtPh?: HTMLElement | null;
   __bfbCmtMk?: HTMLElement | null; // 审查模式的标记条
-  __bfbCmtV?: number;
   __bfbCmtHit?: boolean;
   __bfbCmtExpanded?: boolean;
-  __bfbCmtReplyPending?: boolean;
 }
 
 // Element → CommentHost 的收窄只发生在这两处（DOM 给我们的静态类型只到 Element/EventTarget）：
@@ -107,9 +107,9 @@ export function readCmtData(d: CmtData, context: { upMid?: string | number; me?:
   const vipStatus = member.vip && member.vip.vipStatus;
   return {
     uname: ((member.uname || '') + '').trim(),
-    mid: d.mid,
-    rpid: d.rpid,
-    parentId: d.parent,
+    mid: d.mid ?? member.mid,
+    rpid: d.rpid_str || d.rpid,
+    parentId: d.parent_str || d.parent,
     replyToUname: replyTargetFromMessage(content.message),
     level: typeof lv === 'number' ? lv : null,
     noface: (member.avatar || '').endsWith('noface.jpg') && (vipStatus === 0 || vipStatus == null),
@@ -194,7 +194,7 @@ function collapseComment(host: CommentHost, reason: string) {
     '<span class="bfb-ph-act" style="color:#fb7299;flex:none"></span>';
   ph.addEventListener('click', function () {
     host.__bfbCmtExpanded = !host.__bfbCmtExpanded;
-    renderPlaceholder(ph, host, reason);
+    renderPlaceholder(ph, host, evaluated.get(host)?.reason || reason);
   });
   parent.insertBefore(ph, host);
   host.__bfbCmtPh = ph;
@@ -249,26 +249,36 @@ function removeCmtPlaceholder(host: CommentHost) {
   }
 }
 
-// 处理单条评论宿主（错误边界 + 版本号去重）。
+// 组件会换绑评论，也会原地补齐作者、置顶、父评论等字段。只比较影响命中的值。
 type CommentAuthorMap = Map<string, string>;
+const evaluated = new WeakMap<CommentHost, { version: number; info: CmtInfo; callsBot: boolean; reason: string | null }>();
+
+function clearComment(host: CommentHost): void {
+  removeCmtPlaceholder(host);
+  removeCmtMark(host);
+  showEl(host);
+  host.__bfbCmtHit = false;
+  host.__bfbCmtExpanded = false;
+  evaluated.delete(host);
+}
 
 const processComment = safe('processComment', function (host: CommentHost, isSub: boolean, authors: CommentAuthorMap | null) {
-  if (host.__bfbCmtV === ruleVersion && !host.__bfbCmtReplyPending) return; // 本版本已评估过
+  const prev = evaluated.get(host);
   const c = readCmt(host);
-  // 数据未 hydrate 时**不打版本号**：评论宿主常常先入 DOM、__data 后到，
-  // 提前打标会让这条评论在本规则版本内被永久跳过（下一轮扫描直接 return），规则形同虚设。
-  if (!c.uname && !c.message) return; // 还没渲染出数据，等下一轮
-  // 直接回复一级评论时正文没有“回复 @某人”前缀，只能通过 parent rpid 找到被回复者。
-  // 先在本轮扫描收集全部已 hydrate 评论的 rpid→作者；父评论尚未到达时保留 pending，下一轮重试。
-  const parentKey = c.parentId == null || String(c.parentId) === '0' ? '' : String(c.parentId);
-  c.replyToUname = resolveReplyTarget(c, authors);
-  host.__bfbCmtReplyPending = !!(
-    CONFIG.comment.hideRepliesToBlockedUsers &&
-    isSub &&
-    parentKey &&
-    !c.replyToUname
-  );
-  host.__bfbCmtV = ruleVersion;
+  if (!c.uname && !c.message) {
+    if (prev) clearComment(host);
+    return;
+  }
+  if (authors && isSub) c.replyToUname = resolveReplyTarget(c, authors);
+  const callsBot = CONFIG.comment.hideCallBot && c.members.some(m => COMMENT_BOTS.has(m?.uname || ''));
+  if (prev) {
+    const p = prev.info;
+    const same = p.rpid === c.rpid && p.mid === c.mid && p.uname === c.uname && p.message === c.message;
+    if (!same) clearComment(host);
+    else if (prev.version === ruleVersion && prev.callsBot === callsBot && p.replyToUname === c.replyToUname &&
+      p.me === c.me && p.upMid === c.upMid && p.isUpTop === c.isUpTop && p.level === c.level && p.noface === c.noface &&
+      (!host.__bfbCmtPh || host.__bfbCmtPh.isConnected) && (!host.__bfbCmtMk || host.__bfbCmtMk.isConnected)) return;
+  }
   const reason = matchComment(c, isSub);
   if (reason) {
     if (CONFIG.reviewMode) {
@@ -294,34 +304,16 @@ const processComment = safe('processComment', function (host: CommentHost, isSub
       host.__bfbCmtHit = true;
       recordBlock(reason, { up: c.uname, title: cmtCleanMsg(c.message, isSub).slice(0, 40) }, 'CMT');
     }
-  } else {
-    // 不命中：撤销之前可能的隐藏/折叠/标记（规则放宽后恢复）
-    removeCmtPlaceholder(host);
-    removeCmtMark(host);
-    showEl(host);
-    host.style.removeProperty('outline');
-    host.removeAttribute('title');
-    host.__bfbCmtHit = false;
-    host.__bfbCmtExpanded = false;
-  }
+  } else if (host.__bfbCmtHit) clearComment(host);
+  evaluated.set(host, { version: ruleVersion, info: c, callsBot, reason });
 });
 
 // 还原所有被评论过滤隐藏/标记的评论（关闭过滤时调用）。
 function revertComments() {
-  for (const root of shadowRoots) {
+  for (const root of commentRoots) {
     const host = hostOf(root);
-    if (!host || !isCommentTag(host.tagName)) continue;
-    if (host.__bfbCmtHit || host.__bfbCmtPh || host.__bfbCmtMk || isHidden(host) || host.style.outline) {
-      removeCmtPlaceholder(host);
-      removeCmtMark(host);
-      showEl(host);
-      host.style.removeProperty('outline');
-      host.removeAttribute('title');
-      host.__bfbCmtHit = false;
-      host.__bfbCmtExpanded = false;
-      host.__bfbCmtReplyPending = false;
-      host.__bfbCmtV = undefined;
-    }
+    if (host?.__bfbCmtHit) clearComment(host);
+    else evaluated.delete(host);
   }
 }
 let lastCmtDiag = '';
@@ -339,7 +331,7 @@ export function scanComments(): void {
       const host = hostOf(root);
       if (!host || !host.isConnected) continue;
       const d = host.__data;
-      const rpid = d && d.rpid;
+      const rpid = d?.rpid_str || d?.rpid;
       const uname = d && d.member && String(d.member.uname || '').trim();
       if (rpid != null && String(rpid) !== '0' && uname) authors.set(String(rpid), uname);
     }
@@ -348,7 +340,10 @@ export function scanComments(): void {
   // 失效的 root 跳过即可，回收由 shadow.pruneShadowRoots 的定时器统一负责。
   for (const root of commentRoots) {
     const host = hostOf(root);
-    if (!host || !host.isConnected) continue;
+    if (!host?.isConnected) {
+      if (host?.__bfbCmtHit) clearComment(host);
+      continue;
+    }
     const isSub = COMMENT_TAGS[host.tagName];
     if (isSub === undefined) continue;
     cmtHosts++;

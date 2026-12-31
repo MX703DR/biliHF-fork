@@ -43,13 +43,15 @@ export const riskGuard = {
 };
 
 type ApiCb = (data: any) => void;
+type ApiTask = (done: () => void) => boolean;
+const canFetch = () => CONFIG.enabled && CONFIG.apiFilters && CONFIG.allowMetadataRequests;
 
 // 补充取数需明确开启，且串行派发；每次结束至少冷却一秒。
 const API = {
   view: new Map<string, any>(),
   tag: new Map<string, any>(),
   card: new Map<string, any>(),
-  queue: [] as Array<(done: () => void) => void>,
+  queue: [] as ApiTask[],
   active: 0,
   waiting: false,
   CONCURRENCY: 1,
@@ -71,47 +73,52 @@ function apiPump(): void {
   while (API.active < API.CONCURRENCY && API.queue.length) {
     const task = API.queue.shift()!;
     API.active++;
-    task(() => {
+    const started = task(() => {
       setTimeout(() => {
         API.active--;
         apiPump();
       }, API.DELAY);
     });
+    // 过期、暂停、预算用尽都没有发包，不应逐个占用一秒冷却。
+    if (!started) API.active--;
   }
 }
 
-function apiEnqueue(task: (done: () => void) => void): void {
+function apiEnqueue(task: ApiTask): void {
   API.queue.push(task);
   apiPump();
 }
 
 function gmGet(url: string, cb: ApiCb): void {
-  // withCredentials（携带 Cookie）由 gm.ts 的类型垫片补上；环境没有 GM_xmlhttpRequest 时它返回 false。
-  const sent = gmRequest({
-    method: 'GET',
-    url,
-    withCredentials: true,
-    timeout: 12000,
-    onload: (r: { responseText: string }) => {
-      try {
-        const j = JSON.parse(r.responseText);
-        riskGuard.note(j && j.code); // 风控码喂给熔断器
-        cb(j);
-      } catch (e) {
-        cb(null);
-      }
-    },
-    onerror: () => cb(null),
-    ontimeout: () => cb(null),
-  });
-  if (!sent) cb(null);
+  let settled = false;
+  const finish = (data: any) => {
+    if (settled) return;
+    settled = true;
+    cb(data);
+  };
+  const fail = () => finish(null);
+  try {
+    const sent = gmRequest({
+      method: 'GET', url, withCredentials: true, timeout: 12000,
+      onload: (r: { responseText: string }) => {
+        if (settled) return;
+        try {
+          const j = JSON.parse(r.responseText);
+          riskGuard.note(j?.code);
+          finish(j);
+        } catch { fail(); }
+      },
+      onerror: fail, ontimeout: fail, onabort: fail,
+    });
+    if (!sent) fail();
+  } catch { fail(); }
 }
 
 // 失败的两种性质要分开：把瞬时失败也写进长期缓存的话 cache.has(key) 恒为真，
 // 一次网络抖动就能让一批视频在整个会话内永久拿不到标签/简介——静默且不可恢复。
 //   - code === 0            成功，长期缓存
-//   - code !== 0 且非风控码  服务端的确定性否定（稿件不存在等），结论不会变，长期缓存 null
-//   - 无响应 / 风控码        瞬时失败，不进长期缓存，只压一段冷却后可重试
+//   - code === -404        稿件不存在，长期缓存 null
+//   - 其余异常              只压一段冷却后可重试
 // 冷却是必要的：完全不记会让每轮重扫对同一批 key 重发请求。
 const RETRY_AFTER_MS = 30000;
 const COOLDOWN_MAX = 2000;
@@ -128,7 +135,7 @@ function inCooldown(k: string): boolean {
 // 在途请求表：同 key 的第二次调用挂到第一个的回调队列上，不再重复发。
 // cache 只在响应回来之后才写，所以在那之前来几次就发几次——同屏两张同 UP 的卡、
 // 面板里一批 UID 同时解析名称，都会撞上。
-const inflight = new Map<string, ApiCb[]>();
+const inflight = new Map<string, { callbacks: ApiCb[]; manual: boolean; deadline?: number }>();
 
 // 三个取数接口的公共骨架：命中缓存/冷却直接回调，否则入队请求并按上面的分流写缓存。
 function cachedGet(cache: Map<string, any>, cap: number, ns: string, key: string, url: string, pick: (j: any) => any, cb: ApiCb, deadline?: number, manual = false): void {
@@ -138,41 +145,46 @@ function cachedGet(cache: Map<string, any>, cap: number, ns: string, key: string
   const known = ns === 'v:' ? local.view : ns === 't:' ? local.tags : local.card;
   // 手动联合投稿解析需要完整 staff，不能把推荐流的精简缓存冒充完整详情。
   if (!manual && known && (ns !== 'v:' || !CONFIG.apiFilters || !CONFIG.allowMetadataRequests)) return cb(known);
-  if (!manual && (!CONFIG.apiFilters || !CONFIG.allowMetadataRequests)) return cb(null);
+  if (!manual && !canFetch()) return cb(null);
   // 渲染前判定不能等熔断队列 60 秒；过期任务也不能在卡片已经放行后继续补发。
   if (deadline !== undefined && (Date.now() >= deadline || riskGuard.blocked())) return cb(null);
   if (inCooldown(ns + key)) return cb(null);
   const flightKey = ns + key;
   const waiting = inflight.get(flightKey);
   if (waiting) {
-    waiting.push(cb); // 已有同 key 的请求在路上，等它的结果即可
+    waiting.callbacks.push(cb);
+    waiting.manual ||= manual;
+    waiting.deadline = waiting.deadline == null || deadline == null ? undefined : Math.max(waiting.deadline, deadline);
     return;
   }
-  inflight.set(flightKey, [cb]);
+  const flight = { callbacks: [cb], manual, deadline };
+  inflight.set(flightKey, flight);
   const settle = (d: any) => {
-    const cbs = inflight.get(flightKey) || [];
     inflight.delete(flightKey);
-    for (const f of cbs) f(d);
+    for (const f of flight.callbacks) {
+      try { f(d); } catch (e) { logErr('取数回调', e); }
+    }
   };
   apiEnqueue((done) => {
-    if ((deadline !== undefined && Date.now() >= deadline) || (!manual && (!CONFIG.apiFilters || !CONFIG.allowMetadataRequests || !takeMetadataRequest()))) {
+    if ((flight.deadline !== undefined && Date.now() >= flight.deadline) || (!flight.manual && (!canFetch() || !takeMetadataRequest()))) {
       settle(null);
-      done();
-      return;
+      return false;
     }
     gmGet(url, (j) => {
-      const code = j && typeof j.code === 'number' ? j.code : null;
-      if (code === null || RISK_CODES.has(code)) {
-        capMapSet(cooldown, ns + key, Date.now() + RETRY_AFTER_MS, COOLDOWN_MAX);
-        settle(null);
-      } else {
-        const d = code === 0 ? pick(j) : null;
-        capMapSet(cache, key, d, cap);
+      let d = null;
+      try {
+        if (j?.code === 0) d = pick(j) ?? null;
         if (d) rememberMetadata(ns[0] as 'v' | 't' | 'c', key, d);
+      } catch (e) {
+        logErr('取数解析', e);
+      } finally {
+        if (d || j?.code === -404) capMapSet(cache, key, d, cap);
+        else capMapSet(cooldown, flightKey, Date.now() + RETRY_AFTER_MS, COOLDOWN_MAX);
         settle(d);
+        done();
       }
-      done();
     });
+    return true;
   });
 }
 

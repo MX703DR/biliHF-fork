@@ -12,6 +12,18 @@ const floorBone = () => node(floor, { skeleton: '' });
 const anchor = () => node('div', { class: 'load-more-anchor', ref: 'observer' }, [floorBone()]);
 beforeEach(() => { Object.assign(CONFIG, structuredClone(DEFAULT_CONFIG)); rebuildRules(); });
 describe('首页渲染模型适配', () => {
+  it('原生组件复用对象时按新计数重判，并保持原树顺序', () => {
+    CONFIG.block.minLikes = 10; rebuildRules();
+    const info = { bvid: 'BV1rescore', title: '同一稿件', stat: { like: 2 } };
+    const card = node(video, { info });
+    const tree = node('div', {}, [bone(), card, anchor()]);
+    expect(adaptHomeRender(tree).children).not.toContain(card);
+    info.stat.like = 20;
+    expect(adaptHomeRender(tree).children[1]).toBe(card);
+    info.stat.like = 1;
+    expect(adaptHomeRender(tree).children).not.toContain(card);
+    expect(tree.children[1]).toBe(card);
+  });
   it('实际首页的 __name FeedCard 连同注释、空片段和双层外壳移除，保留兄弟节点、哨兵和原数组', () => {
     CONFIG.block.bvids.push('BV1hide'); rebuildRules();
     const feed = (bvid: string) => node({ __name: 'FeedCard' }, { info: { bvid, title: bvid } });

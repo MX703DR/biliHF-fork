@@ -2,7 +2,7 @@
 // 移除命中项、把隐形楼层占位换成同页的原生视频骨架；不改卡片 UI、不补拉推荐。
 import { CONFIG } from './config';
 import { normFeedItem } from './cardinfo';
-import { dataVerdict, immediateVerdict } from './video-filter';
+import { sourceVerdict } from './video-filter';
 import { recordHomeBlock, resetHomeCounts } from './stats';
 import { logErr } from './logging';
 import { isBilibiliHome } from './page';
@@ -44,7 +44,7 @@ function blocked(item: any): boolean {
   const normalized = normFeedItem(item);
   if (!normalized) return false;
   const info = completeHomeInfo(normalized);
-  const v = dataVerdict(info.bvid, info.title, info.uid) || immediateVerdict(info);
+  const v = sourceVerdict(info);
   if (!v?.reason) return false;
   health.homeGridFiltered = true;
   recordHomeBlock(v.reason, v.info, 'NET');
@@ -188,7 +188,11 @@ function attach(app: any): void {
     if (Array.isArray(node.children)) node.children.forEach(walk);
   };
   walk(app?._container?._vnode);
-  nativeVideoTemplate ||= videoTemplate;
+  // 只保留创建骨架需要的组件类型，避免换一换后仍引用首张卡的组件树和 DOM。
+  if (videoTemplate) nativeVideoTemplate = {
+    __v_isVNode: true, __v_skip: true, type: videoTemplate.type, shapeFlag: videoTemplate.shapeFlag,
+    ctx: null, dirs: null, transition: null, suspense: null, anchor: null, appContext: null,
+  };
   for (const instance of instances) {
     attachOwner(instance.parent); attachRender(instance);
     instance.proxy?.$forceUpdate?.();

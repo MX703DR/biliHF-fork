@@ -11,6 +11,8 @@ vi.mock('../src/gm', () => ({
   gmRequest: (opts: any) => {
     h.calls.push(opts.url);
     const r = h.responses.shift();
+    if (r === 'throw') throw new Error('GM unavailable');
+    if (r === 'abort') { opts.onabort(); opts.onerror(); return true; }
     if (r === 'neterr') opts.onerror();
     else if (r === 'timeout') opts.ontimeout();
     else if (r === 'badjson') opts.onload({ responseText: '<html>502</html>' });
@@ -47,6 +49,7 @@ beforeEach(() => {
   riskGuard.until = 0;
   riskGuard.strikes = 0;
   CONFIG.showRiskNotifications = true;
+  CONFIG.enabled = true;
   CONFIG.allowMetadataRequests = true;
   CONFIG.apiFilters = true;
   GM_setValue(REQUEST_BUDGET_KEY, '[]');
@@ -54,6 +57,31 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('风控提醒开关', () => {
+  it('暂停后取消已排队的自动取数，不让过期任务阻塞手动解析', () => {
+    h.responses.push(tagsOk('第一条'), { code: 0, data: { staff: [] } });
+    fetchTags(nextBv(), () => {});
+    const cancelled = vi.fn();
+    for (let i = 0; i < 20; i++) fetchTags(nextBv(), cancelled);
+    CONFIG.enabled = false;
+    const manual = vi.fn();
+    fetchView(nextBv(), manual, undefined, true);
+    vi.advanceTimersByTime(1001);
+    expect(cancelled).toHaveBeenCalledTimes(20);
+    expect(cancelled.mock.calls.every(([x]) => x === null)).toBe(true);
+    expect(manual).toHaveBeenCalledWith({ staff: [] });
+    expect(h.calls).toHaveLength(2);
+    vi.advanceTimersByTime(1000);
+  });
+  it('同一视频的手动解析不会跟着排队中的自动取数过期', () => {
+    const id = nextBv(); const cb = vi.fn();
+    h.responses.push(tagsOk('占位'), { code: 0, data: { staff: [1] } });
+    fetchTags(nextBv(), () => {});
+    fetchView(id, () => {}, Date.now() + 200);
+    fetchView(id, cb, undefined, true);
+    vi.advanceTimersByTime(2100);
+    expect(cb).toHaveBeenCalledWith({ staff: [1] });
+    expect(h.calls).toHaveLength(2);
+  });
   it('精确过滤总开关关闭时，即使曾授权补充取数也不自动请求', () => {
     CONFIG.apiFilters = false; const cb = vi.fn(); fetchTags(nextBv(), cb);
     expect(cb).toHaveBeenCalledWith(null); expect(h.calls).toHaveLength(0);
@@ -104,7 +132,8 @@ describe('fetchTags：确定性否定（服务端答了非 0 码）也长期缓�
 });
 
 describe('fetchTags：瞬时失败只压冷却，不永久化', () => {
-  it.each([['网络错误', 'neterr'], ['超时', 'timeout'], ['响应不是 JSON', 'badjson'], ['风控码', { code: -352 }]])(
+  it.each([['网络错误', 'neterr'], ['超时', 'timeout'], ['响应不是 JSON', 'badjson'], ['风控码', { code: -352 }],
+    ['中止', 'abort'], ['权限异常', 'throw'], ['服务异常', { code: -500 }], ['缺少数据', { code: 0 }]])(
     '%s：冷却期内不重发，冷却过后重试并拿到真实数据',
     (_name, failure) => {
       const bv = nextBv();

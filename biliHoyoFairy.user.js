@@ -3,7 +3,7 @@
 // @name:zh-CN   biliHoyoFairy-MX703
 // @name:en      biliHoyoFairy-MX703
 // @namespace    https://github.com/MX703DR/biliHF-fork
-// @version      1.0.0
+// @version      1.0.1
 // @description  B站(bilibili/哔哩哔哩)推荐流净化与屏蔽脚本：屏蔽黑流量、引战视频、商业广告与不想看的 UP 主。支持按 标签/UP主/UID/关键词(可正则)/分区/时长/播放量/BV 精准过滤；覆盖首页/热门/排行榜/搜索/播放页/动态/评论区；白名单优先防误伤；右键一键屏蔽/拉黑(同步账号黑名单)；内置预置关键词库与规则订阅。
 // @description:en  Clean up & block the bilibili recommendation feed: hide clickbait, flame-bait, ads and unwanted UP owners. Filter by tag/UP/UID/keyword(regex)/category/duration/views/BV across home, popular, ranking, search, video, dynamic pages and comments; whitelist priority; one-click block synced to the account blacklist; preset keyword library and rule subscriptions.
 // @author       gendu-amd
@@ -508,6 +508,7 @@
     for (const k of Object.keys(override || {})) {
       if (UNSAFE_KEYS.has(k)) continue;
       const v = override[k];
+      if (base[k] === v) continue;
       if (Array.isArray(v) && Array.isArray(base[k])) {
         base[k].length = 0;
         for (const x of v) base[k].push(x);
@@ -618,7 +619,7 @@
       const cur = GM_getValue(STORE_KEY, null);
       if (typeof cur === "string") pushBackup(cur, "restore", countRules(readJson(STORE_KEY)));
       GM_setValue(STORE_KEY, raw);
-      deepMerge(CONFIG, loadConfig());
+      adoptRules(loadConfig());
       baseSnapshot = snapshotConfig();
       return true;
     } catch (e) {
@@ -645,7 +646,13 @@
     return out;
   }
   function snapshotConfig() {
-    return stripStats(structuredClone(CONFIG));
+    return structuredClone(stripStats(CONFIG));
+  }
+  function adoptRules(next) {
+    for (const path of Object.keys(CONFIG.disabled)) {
+      if (!Object.prototype.hasOwnProperty.call(next.disabled || {}, path)) delete CONFIG.disabled[path];
+    }
+    deepMerge(CONFIG, stripStats(next));
   }
   function mergeList(base, mine, theirs) {
     const keyOf = (x) => typeof x === "string" ? x : x && typeof x === "object" && x.url ? "u:" + String(x.url) : JSON.stringify(x);
@@ -678,7 +685,10 @@
       const b = base ? base[k] : void 0;
       const m = mine ? mine[k] : void 0;
       const t = theirs ? theirs[k] : void 0;
-      if (Array.isArray(m) && Array.isArray(t)) out[k] = mergeList(Array.isArray(b) ? b : [], m, t);
+      if (Array.isArray(b) && (m === void 0 || t === void 0) && Array.isArray(m ?? t)) {
+        const list = mergeList(b, m ?? [], t ?? []);
+        if (list.length) out[k] = list;
+      } else if (Array.isArray(m) && Array.isArray(t)) out[k] = mergeList(Array.isArray(b) ? b : [], m, t);
       else if (m && typeof m === "object" && !Array.isArray(m) && t && typeof t === "object" && !Array.isArray(t))
         out[k] = threeWayMerge(b, m, t);
       else if (m === void 0) {
@@ -707,7 +717,7 @@
         notify(`⚠ 规则条数从 ${before} 降到 ${after}。若非你本人操作，可在「工具 → 🗂 配置备份」里恢复。`);
       }
     }
-    deepMerge(CONFIG, merged);
+    adoptRules(merged);
     GM_setValue(STORE_KEY, JSON.stringify(merged));
     baseSnapshot = structuredClone(merged);
     saveStats();
@@ -735,7 +745,7 @@
       if (syncTimer) clearTimeout(syncTimer);
       syncTimer = setTimeout(() => {
         syncTimer = null;
-        deepMerge(CONFIG, loadConfig());
+        adoptRules(loadConfig());
         baseSnapshot = snapshotConfig();
         onAdopt();
       }, SYNC_COALESCE_MS);
@@ -1489,14 +1499,15 @@
   // src/request-budget.ts
   function takeMetadataRequest() {
     const now = Date.now();
-    let times = [];
+    let times;
     try {
       const raw = GM_getValue(REQUEST_BUDGET_KEY, "[]");
-      if (typeof raw === "string" && raw.length < 5e3) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) times = parsed.filter((x) => Number.isFinite(x) && x <= now && now - x < 864e5).slice(-60);
-      }
+      if (typeof raw !== "string" || raw.length >= 5e3) return false;
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed) || !parsed.every(Number.isFinite)) return false;
+      times = parsed.filter((x) => now - x < 864e5).slice(-60);
     } catch {
+      return false;
     }
     if (times.length >= 60 || times.filter((x) => now - x < 6e4).length >= 6) return false;
     try {
@@ -1538,6 +1549,7 @@
       }
     }
   };
+  var canFetch = () => CONFIG.enabled && CONFIG.apiFilters && CONFIG.allowMetadataRequests;
   var API = {
     view: /* @__PURE__ */ new Map(),
     tag: /* @__PURE__ */ new Map(),
@@ -1562,12 +1574,13 @@
     while (API.active < API.CONCURRENCY && API.queue.length) {
       const task = API.queue.shift();
       API.active++;
-      task(() => {
+      const started = task(() => {
         setTimeout(() => {
           API.active--;
           apiPump();
         }, API.DELAY);
       });
+      if (!started) API.active--;
     }
   }
   function apiEnqueue(task) {
@@ -1575,24 +1588,37 @@
     apiPump();
   }
   function gmGet(url, cb) {
-    const sent = gmRequest({
-      method: "GET",
-      url,
-      withCredentials: true,
-      timeout: 12e3,
-      onload: (r) => {
-        try {
-          const j = JSON.parse(r.responseText);
-          riskGuard.note(j && j.code);
-          cb(j);
-        } catch (e) {
-          cb(null);
-        }
-      },
-      onerror: () => cb(null),
-      ontimeout: () => cb(null)
-    });
-    if (!sent) cb(null);
+    let settled = false;
+    const finish = (data) => {
+      if (settled) return;
+      settled = true;
+      cb(data);
+    };
+    const fail = () => finish(null);
+    try {
+      const sent = gmRequest({
+        method: "GET",
+        url,
+        withCredentials: true,
+        timeout: 12e3,
+        onload: (r) => {
+          if (settled) return;
+          try {
+            const j = JSON.parse(r.responseText);
+            riskGuard.note(j?.code);
+            finish(j);
+          } catch {
+            fail();
+          }
+        },
+        onerror: fail,
+        ontimeout: fail,
+        onabort: fail
+      });
+      if (!sent) fail();
+    } catch {
+      fail();
+    }
   }
   var RETRY_AFTER_MS = 3e4;
   var COOLDOWN_MAX = 2e3;
@@ -1611,40 +1637,49 @@
     const local = cachedMetadata(ns === "c:" ? "" : key, ns === "c:" ? key : "");
     const known = ns === "v:" ? local.view : ns === "t:" ? local.tags : local.card;
     if (!manual && known && (ns !== "v:" || !CONFIG.apiFilters || !CONFIG.allowMetadataRequests)) return cb(known);
-    if (!manual && (!CONFIG.apiFilters || !CONFIG.allowMetadataRequests)) return cb(null);
+    if (!manual && !canFetch()) return cb(null);
     if (deadline !== void 0 && (Date.now() >= deadline || riskGuard.blocked())) return cb(null);
     if (inCooldown(ns + key)) return cb(null);
     const flightKey = ns + key;
     const waiting = inflight.get(flightKey);
     if (waiting) {
-      waiting.push(cb);
+      waiting.callbacks.push(cb);
+      waiting.manual ||= manual;
+      waiting.deadline = waiting.deadline == null || deadline == null ? void 0 : Math.max(waiting.deadline, deadline);
       return;
     }
-    inflight.set(flightKey, [cb]);
+    const flight = { callbacks: [cb], manual, deadline };
+    inflight.set(flightKey, flight);
     const settle = (d) => {
-      const cbs = inflight.get(flightKey) || [];
       inflight.delete(flightKey);
-      for (const f of cbs) f(d);
+      for (const f of flight.callbacks) {
+        try {
+          f(d);
+        } catch (e) {
+          logErr("取数回调", e);
+        }
+      }
     };
     apiEnqueue((done) => {
-      if (deadline !== void 0 && Date.now() >= deadline || !manual && (!CONFIG.apiFilters || !CONFIG.allowMetadataRequests || !takeMetadataRequest())) {
+      if (flight.deadline !== void 0 && Date.now() >= flight.deadline || !flight.manual && (!canFetch() || !takeMetadataRequest())) {
         settle(null);
-        done();
-        return;
+        return false;
       }
       gmGet(url, (j) => {
-        const code = j && typeof j.code === "number" ? j.code : null;
-        if (code === null || RISK_CODES.has(code)) {
-          capMapSet(cooldown, ns + key, Date.now() + RETRY_AFTER_MS, COOLDOWN_MAX);
-          settle(null);
-        } else {
-          const d = code === 0 ? pick(j) : null;
-          capMapSet(cache, key, d, cap);
+        let d = null;
+        try {
+          if (j?.code === 0) d = pick(j) ?? null;
           if (d) rememberMetadata(ns[0], key, d);
+        } catch (e) {
+          logErr("取数解析", e);
+        } finally {
+          if (d || j?.code === -404) capMapSet(cache, key, d, cap);
+          else capMapSet(cooldown, flightKey, Date.now() + RETRY_AFTER_MS, COOLDOWN_MAX);
           settle(d);
+          done();
         }
-        done();
       });
+      return true;
     });
   }
   function fetchView(bvid, cb, deadline, manual = false) {
@@ -2201,19 +2236,30 @@
   var verdicts = /* @__PURE__ */ new Map();
   var latestVerdicts = /* @__PURE__ */ new Map();
   var pending = /* @__PURE__ */ new Map();
+  var sourceVerdicts = /* @__PURE__ */ new Map();
+  var sourceKey = (i) => JSON.stringify([i.bvid, i.title, i.uid, i.up, i.partition, i.duration, i.views, i.likes, i.isLive, i.isAd, !!i.isDynamic]);
   var verdictKey = (bvid, title, uid) => JSON.stringify([bvid, title, uid]);
   function dataVerdict(bvid, title, uid) {
     const exact = bvid && title !== void 0 && uid !== void 0 ? verdicts.get(verdictKey(bvid, title, uid)) : null;
-    const v = exact || bvid && latestVerdicts.get(bvid);
+    const v = exact?.version === ruleVersion ? exact : bvid && latestVerdicts.get(bvid);
     return v && v.version === ruleVersion && (title === void 0 || v.info.title === title) && (!uid || v.info.uid === uid) ? v : null;
   }
-  function remember(v) {
+  function remember(v, source) {
     if (v.version !== ruleVersion) return v;
     if (v.info.bvid) {
+      capMapSet(sourceVerdicts, source, v, 2e3);
       capMapSet(verdicts, verdictKey(v.info.bvid, v.info.title, v.info.uid), v, 2e3);
       capMapSet(latestVerdicts, v.info.bvid, v, 2e3);
     }
     return v;
+  }
+  function sourceVerdict(info) {
+    if (!info.bvid) return immediateVerdict(info);
+    const key = sourceKey(info);
+    const cached2 = sourceVerdicts.get(key);
+    if (cached2?.version === ruleVersion) return cached2;
+    const v = immediateVerdict(info);
+    return v && remember(v, key);
   }
   function videoNeeds(info) {
     if (!CONFIG.apiFilters || !info.bvid || isWhitelisted(info)) return { needView: false, needTag: false, needCard: false };
@@ -2243,12 +2289,15 @@
       likes: info.likes ?? (typeof view.stat?.like === "number" ? view.stat.like : null)
     };
   }
+  function unresolvedAllow(info) {
+    return CONFIG.apiFilters && !!info.bvid && (!info.uid && M.allowUidSet.size > 0 || !info.partition && !M.allowKw.part.empty);
+  }
   function decide(info, meta) {
     const complete = enrich(info, meta?.view);
     return {
       info: complete,
       version: ruleVersion,
-      reason: !CONFIG.enabled ? null : matchRule(complete) || (CONFIG.apiFilters && meta ? matchApi(complete, meta.view, meta.tags, meta.card) : null)
+      reason: !CONFIG.enabled || unresolvedAllow(complete) ? null : matchRule(complete) || (CONFIG.apiFilters && meta ? matchApi(complete, meta.view, meta.tags, meta.card) : null)
     };
   }
   function missingMetadata(info, meta) {
@@ -2261,29 +2310,32 @@
     return n;
   }
   function immediateVerdict(info) {
+    if (!CONFIG.enabled || !CONFIG.apiFilters) return decide(info);
     rememberFeedMetadata(info);
     const meta = cachedMetadata(info.bvid, info.uid);
-    const complete = CONFIG.apiFilters ? enrich(info, meta.view) : info;
-    if (!CONFIG.enabled || isWhitelisted(complete)) return decide(complete);
-    const uncertainAllow = CONFIG.apiFilters && info.bvid && (!complete.uid && M.allowUidSet.size > 0 || !complete.partition && !M.allowKw.part.empty);
-    const v = decide(complete, CONFIG.apiFilters ? meta : void 0);
-    if (!CONFIG.allowMetadataRequests) return { ...v, reason: uncertainAllow ? null : v.reason, deferred: !!uncertainAllow || needsVideoMetadata(complete) };
+    const v = decide(info, meta);
+    const complete = v.info;
+    if (isWhitelisted(complete)) return v;
+    const uncertainAllow = unresolvedAllow(complete);
+    if (!CONFIG.allowMetadataRequests) return { ...v, deferred: uncertainAllow || needsVideoMetadata(complete) };
     if (uncertainAllow) return null;
     const n = missingMetadata(complete, meta);
     if (v.reason || !n.needView && !n.needTag && !n.needCard) return v;
     return null;
   }
   function evaluateVideo(info, deadline = Date.now() + FILTER_WAIT_MS, freshResponse = false) {
-    const cached2 = dataVerdict(info.bvid, info.title, info.uid);
-    if (cached2 && (!freshResponse || !cached2.deferred)) return Promise.resolve(cached2);
+    const source = sourceKey(info);
+    const cached2 = sourceVerdicts.get(source);
+    if (!freshResponse && cached2?.version === ruleVersion) return Promise.resolve(cached2);
     const immediate = immediateVerdict(info);
-    if (immediate) return Promise.resolve(remember(immediate));
-    if (riskGuard.blocked() || deadline <= Date.now()) return Promise.resolve(remember({ ...decide(info), deferred: true }));
-    const key = verdictKey(info.bvid, info.title, info.uid) + ":" + ruleVersion;
+    if (immediate) return Promise.resolve(remember(immediate, source));
+    const meta = cachedMetadata(info.bvid, info.uid);
+    const fallback = () => ({ ...decide(info, meta), deferred: true });
+    if (riskGuard.blocked() || deadline <= Date.now()) return Promise.resolve(remember(fallback(), source));
+    const key = source + ":" + ruleVersion;
     const existing = pending.get(key);
     if (existing) return existing;
     const version = ruleVersion;
-    const meta = cachedMetadata(info.bvid, info.uid);
     const n = missingMetadata(info, meta);
     const work = async () => {
       const jobs = [];
@@ -2315,10 +2367,10 @@
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        resolve(remember({ ...v, version }));
+        resolve(remember({ ...v, version }, source));
       };
-      const timer = setTimeout(() => finish({ ...decide(info), deferred: true }), Math.max(0, deadline - Date.now()));
-      work().then(finish, () => finish({ ...decide(info), deferred: true }));
+      const timer = setTimeout(() => finish(fallback()), Math.max(0, deadline - Date.now()));
+      work().then(finish, () => finish(fallback()));
     }).finally(() => pending.delete(key));
     pending.set(key, promise);
     return promise;
@@ -2376,9 +2428,6 @@
     if (saved.value) h.style.setProperty("display", saved.value, saved.priority);
     else h.style.removeProperty("display");
   }
-  function isHidden(el) {
-    return el.style.getPropertyValue("display") === "none";
-  }
 
   // src/comments.ts
   function hostOf(root) {
@@ -2408,9 +2457,9 @@
     const vipStatus = member.vip && member.vip.vipStatus;
     return {
       uname: ((member.uname || "") + "").trim(),
-      mid: d.mid,
-      rpid: d.rpid,
-      parentId: d.parent,
+      mid: d.mid ?? member.mid,
+      rpid: d.rpid_str || d.rpid,
+      parentId: d.parent_str || d.parent,
       replyToUname: replyTargetFromMessage(content.message),
       level: typeof lv === "number" ? lv : null,
       noface: (member.avatar || "").endsWith("noface.jpg") && (vipStatus === 0 || vipStatus == null),
@@ -2472,7 +2521,7 @@
     ph.innerHTML = '<span class="bfb-ph-txt" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span><span class="bfb-ph-act" style="color:#fb7299;flex:none"></span>';
     ph.addEventListener("click", function() {
       host.__bfbCmtExpanded = !host.__bfbCmtExpanded;
-      renderPlaceholder(ph, host, reason);
+      renderPlaceholder(ph, host, evaluated.get(host)?.reason || reason);
     });
     parent.insertBefore(ph, host);
     host.__bfbCmtPh = ph;
@@ -2516,14 +2565,30 @@
       host.__bfbCmtPh = null;
     }
   }
+  var evaluated = /* @__PURE__ */ new WeakMap();
+  function clearComment(host) {
+    removeCmtPlaceholder(host);
+    removeCmtMark(host);
+    showEl(host);
+    host.__bfbCmtHit = false;
+    host.__bfbCmtExpanded = false;
+    evaluated.delete(host);
+  }
   var processComment = safe("processComment", function(host, isSub, authors2) {
-    if (host.__bfbCmtV === ruleVersion && !host.__bfbCmtReplyPending) return;
+    const prev = evaluated.get(host);
     const c = readCmt(host);
-    if (!c.uname && !c.message) return;
-    const parentKey = c.parentId == null || String(c.parentId) === "0" ? "" : String(c.parentId);
-    c.replyToUname = resolveReplyTarget(c, authors2);
-    host.__bfbCmtReplyPending = !!(CONFIG.comment.hideRepliesToBlockedUsers && isSub && parentKey && !c.replyToUname);
-    host.__bfbCmtV = ruleVersion;
+    if (!c.uname && !c.message) {
+      if (prev) clearComment(host);
+      return;
+    }
+    if (authors2 && isSub) c.replyToUname = resolveReplyTarget(c, authors2);
+    const callsBot = CONFIG.comment.hideCallBot && c.members.some((m) => COMMENT_BOTS.has(m?.uname || ""));
+    if (prev) {
+      const p = prev.info;
+      const same = p.rpid === c.rpid && p.mid === c.mid && p.uname === c.uname && p.message === c.message;
+      if (!same) clearComment(host);
+      else if (prev.version === ruleVersion && prev.callsBot === callsBot && p.replyToUname === c.replyToUname && p.me === c.me && p.upMid === c.upMid && p.isUpTop === c.isUpTop && p.level === c.level && p.noface === c.noface && (!host.__bfbCmtPh || host.__bfbCmtPh.isConnected) && (!host.__bfbCmtMk || host.__bfbCmtMk.isConnected)) return;
+    }
     const reason = matchComment(c, isSub);
     if (reason) {
       if (CONFIG.reviewMode) {
@@ -2546,31 +2611,14 @@
         host.__bfbCmtHit = true;
         recordBlock(reason, { up: c.uname, title: cmtCleanMsg(c.message, isSub).slice(0, 40) }, "CMT");
       }
-    } else {
-      removeCmtPlaceholder(host);
-      removeCmtMark(host);
-      showEl(host);
-      host.style.removeProperty("outline");
-      host.removeAttribute("title");
-      host.__bfbCmtHit = false;
-      host.__bfbCmtExpanded = false;
-    }
+    } else if (host.__bfbCmtHit) clearComment(host);
+    evaluated.set(host, { version: ruleVersion, info: c, callsBot, reason });
   });
   function revertComments() {
-    for (const root of shadowRoots) {
+    for (const root of commentRoots) {
       const host = hostOf(root);
-      if (!host || !isCommentTag(host.tagName)) continue;
-      if (host.__bfbCmtHit || host.__bfbCmtPh || host.__bfbCmtMk || isHidden(host) || host.style.outline) {
-        removeCmtPlaceholder(host);
-        removeCmtMark(host);
-        showEl(host);
-        host.style.removeProperty("outline");
-        host.removeAttribute("title");
-        host.__bfbCmtHit = false;
-        host.__bfbCmtExpanded = false;
-        host.__bfbCmtReplyPending = false;
-        host.__bfbCmtV = void 0;
-      }
+      if (host?.__bfbCmtHit) clearComment(host);
+      else evaluated.delete(host);
     }
   }
   var lastCmtDiag = "";
@@ -2587,14 +2635,17 @@
         const host = hostOf(root);
         if (!host || !host.isConnected) continue;
         const d = host.__data;
-        const rpid = d && d.rpid;
+        const rpid = d?.rpid_str || d?.rpid;
         const uname = d && d.member && String(d.member.uname || "").trim();
         if (rpid != null && String(rpid) !== "0" && uname) authors2.set(String(rpid), uname);
       }
     }
     for (const root of commentRoots) {
       const host = hostOf(root);
-      if (!host || !host.isConnected) continue;
+      if (!host?.isConnected) {
+        if (host?.__bfbCmtHit) clearComment(host);
+        continue;
+      }
       const isSub = COMMENT_TAGS[host.tagName];
       if (isSub === void 0) continue;
       cmtHosts++;
@@ -2647,7 +2698,10 @@
       for (const d of arr) {
         if (!d || typeof d !== "object") continue;
         if (pinned) pinnedItems.add(d);
-        if (d.rpid != null && d.member?.uname) capMapSet(authors, scope + ":" + d.rpid, String(d.member.uname).trim(), 3e3);
+        const rpid = d.rpid_str || d.rpid;
+        if (CONFIG.comment.hideRepliesToBlockedUsers && rpid != null && d.member?.uname) {
+          capMapSet(authors, scope + ":" + rpid, String(d.member.uname).trim(), 3e3);
+        }
         visit(d.replies);
       }
     };
@@ -2662,8 +2716,6 @@
         visit(arr, true);
       }
     }
-    const replyAuthors = /* @__PURE__ */ new Map();
-    for (const [key, name] of authors) if (key.startsWith(scope + ":")) replyAuthors.set(key.slice(scope.length + 1), name);
     let removed = 0;
     const recorded = /* @__PURE__ */ new Set();
     const selfMid = typeof document !== "undefined" ? document.cookie.match(/(?:^|;\s*)DedeUserID=(\d+)/)?.[1] : "";
@@ -2677,7 +2729,9 @@
         const c = readCmtData(d, context);
         if (pinnedItems.has(d)) c.isUpTop = true;
         const isSub = !!c.parentId && String(c.parentId) !== "0";
-        c.replyToUname = resolveReplyTarget(c, replyAuthors);
+        if (isSub && CONFIG.comment.hideRepliesToBlockedUsers) {
+          c.replyToUname = authors.get(scope + ":" + c.parentId) || c.replyToUname;
+        }
         if (CONFIG.comment.allowUp && context.upMid == null) continue;
         if (CONFIG.comment.allowMe && !context.me && selfMid && (String(c.mid) === selfMid || c.members.some((m) => String(m.mid) === selfMid) || c.message.includes("@"))) continue;
         const reason = matchComment(c, isSub);
@@ -2891,7 +2945,12 @@
       const info = normFeedItem(item);
       if (!info?.bvid) continue;
       const previous = metadata.get(info.bvid);
-      capMapSet(metadata, info.bvid, previous && compatible(info, previous) ? mergeHomeInfo(info, previous) : info, 2e3);
+      const current2 = previous && compatible(info, previous) ? mergeHomeInfo(info, previous) : info;
+      if (item && typeof item === "object" && ("goto" in item || "card_goto" in item)) {
+        current2.isAd = info.isAd;
+        current2.isLive = info.isLive;
+      }
+      capMapSet(metadata, info.bvid, current2, 2e3);
     }
   }
   function completeHomeInfo(info) {
@@ -2992,7 +3051,7 @@
       const item = arr[i];
       try {
         const info = norm(item);
-        const verdict = info && (dataVerdict(info.bvid, info.title, info.uid) || immediateVerdict(info));
+        const verdict = info && sourceVerdict(info);
         if (verdict?.reason) {
           record(verdict.reason, verdict.info);
           if (first < 0) first = i;
@@ -3013,7 +3072,7 @@
     return removed;
   }
   async function prepareVideoList(arr, norm = normFeedItem) {
-    if (!CONFIG.enabled || CONFIG.reviewMode) return;
+    if (!CONFIG.enabled || CONFIG.reviewMode || !CONFIG.apiFilters) return;
     const deadline = Date.now() + FILTER_WAIT_MS;
     health.pendingFilters++;
     try {
@@ -3048,6 +3107,7 @@
     return removed;
   }
   async function filterFeedJsonAsync(url, json, preserveHome = false) {
+    if (!CONFIG.enabled || CONFIG.reviewMode || !CONFIG.apiFilters) return filterFeedJson(url, json, preserveHome);
     if (!json || json.code !== 0 || !json.data) return 0;
     const hook = findFeedHook(url);
     if (!hook) return 0;
@@ -3128,7 +3188,7 @@
     return 0;
   });
   NET.addPre((url) => {
-    if (!CONFIG.boostFeedLoad) return;
+    if (!CONFIG.enabled || !CONFIG.boostFeedLoad) return;
     if (RCMD_RE.test(url) && /[?&]ps=\d+/.test(url)) {
       return url.replace(/([?&]ps=)\d+/, "$130");
     }
@@ -3402,7 +3462,7 @@
     const normalized = normFeedItem(item);
     if (!normalized) return false;
     const info = completeHomeInfo(normalized);
-    const v = dataVerdict(info.bvid, info.title, info.uid) || immediateVerdict(info);
+    const v = sourceVerdict(info);
     if (!v?.reason) return false;
     health.homeGridFiltered = true;
     recordHomeBlock(v.reason, v.info, "NET");
@@ -3571,7 +3631,18 @@
       if (Array.isArray(node.children)) node.children.forEach(walk);
     };
     walk(app?._container?._vnode);
-    nativeVideoTemplate ||= videoTemplate;
+    if (videoTemplate) nativeVideoTemplate = {
+      __v_isVNode: true,
+      __v_skip: true,
+      type: videoTemplate.type,
+      shapeFlag: videoTemplate.shapeFlag,
+      ctx: null,
+      dirs: null,
+      transition: null,
+      suspense: null,
+      anchor: null,
+      appContext: null
+    };
     for (const instance of instances) {
       attachOwner(instance.parent);
       attachRender(instance);
@@ -4417,7 +4488,7 @@
     if (!CONFIG.enabled) return;
     const el = node.nodeType === 1 ? node : node.parentElement;
     const card = el?.closest(VIDEO_CARD_SELECTOR);
-    if (!card || isRestoredHomeReviewCard(card) || card.closest("#bfb-panel, .bfb-tag")) return;
+    if (!card || isRestoredHomeReviewCard(card) || el?.closest("#bfb-panel, .bfb-tag")) return;
     if (seen?.has(card)) return;
     seen?.add(card);
     const old = cachedCardInfo(card);
@@ -4433,7 +4504,8 @@
         return;
       }
     }
-    const info = extractCardInfo(card, M.needUid);
+    const raw = extractCardInfo(card, M.needUid);
+    const info = isBilibiliHome() && raw.bvid && (raw.title || raw.up || raw.isLive) ? completeHomeInfo(raw) : raw;
     if (!info.title && !info.up && !info.isLive) {
       if (card.hasAttribute(PROCESSED)) processCard(card, true, info);
       return;
@@ -4537,7 +4609,7 @@
             }
           }
         }
-        if (!touched && !changedCards.size) return;
+        if (!touched && (home || !changedCards.size)) return;
         scheduler.request();
       })
     );
@@ -4547,7 +4619,7 @@
     setShadowRootHandler((root) => {
       const target = root.host && isCommentTag(root.host.tagName) ? cmtObserver : observer;
       try {
-        target.observe(root, target === observer ? observeOptions : { childList: true, subtree: true });
+        target.observe(root, target === observer ? observeOptions : { childList: true, subtree: true, characterData: true });
       } catch (e) {
       }
     });

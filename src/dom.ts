@@ -305,7 +305,7 @@ export function inspectChangedCard(node: Node, seen?: Set<HTMLElement>): void {
   if (!CONFIG.enabled) return;
   const el = node.nodeType === 1 ? node as Element : node.parentElement;
   const card = el?.closest<HTMLElement>(VIDEO_CARD_SELECTOR);
-  if (!card || isRestoredHomeReviewCard(card) || card.closest('#bfb-panel, .bfb-tag')) return;
+  if (!card || isRestoredHomeReviewCard(card) || el?.closest('#bfb-panel, .bfb-tag')) return;
   if (seen?.has(card)) return;
   seen?.add(card);
   const old = cachedCardInfo(card);
@@ -321,7 +321,8 @@ export function inspectChangedCard(node: Node, seen?: Set<HTMLElement>): void {
       return;
     }
   }
-  const info = extractCardInfo(card, M.needUid);
+  const raw = extractCardInfo(card, M.needUid);
+  const info = isBilibiliHome() && raw.bvid && (raw.title || raw.up || raw.isLive) ? completeHomeInfo(raw) : raw;
   if (!info.title && !info.up && !info.isLive) {
     if (card.hasAttribute(PROCESSED)) processCard(card, true, info);
     return;

@@ -171,6 +171,15 @@ describe('installConfigSync：多标签页配置同步', () => {
   let adopts = 0;
 
   beforeAll(() => installConfigSync(() => adopts++));
+  it('远端移除最后一条停用记录时同步删除，本页待保存统计不回退', () => {
+    CONFIG.disabled['block.keywords'] = ['旧词'];
+    CONFIG.blockedCount = 12345;
+    writeFromOtherTab({ disabled: {} });
+    fire(true);
+    vi.advanceTimersByTime(SYNC_COALESCE_MS + 10);
+    expect(CONFIG.disabled).toEqual({});
+    expect(CONFIG.blockedCount).toBe(12345);
+  });
   beforeEach(() => {
     vi.useFakeTimers();
     adopts = 0;
@@ -262,6 +271,23 @@ describe('saveConfig：写时三方合并，不整份覆盖', () => {
     gmStore[STORE_KEY] = JSON.stringify(c);
   }
   const stored = () => JSON.parse(gmStore[STORE_KEY]);
+
+  it('对面重新启用最后一项后，连续保存不会复活停用表', () => {
+    startFrom({ disabled: { 'block.keywords': ['旧词'] } });
+    otherTabWrites(c => { delete c.disabled['block.keywords']; });
+    saveConfig();
+    expect(CONFIG.disabled).toEqual({});
+    saveConfig();
+    expect(stored().disabled).toEqual({});
+  });
+
+  it('同时启用旧项、停用新项时只保留新项', () => {
+    startFrom({ disabled: { 'block.keywords': ['旧词'] } });
+    otherTabWrites(c => { delete c.disabled['block.keywords']; });
+    CONFIG.disabled['block.keywords'].push('新词');
+    saveConfig();
+    expect(stored().disabled['block.keywords']).toEqual(['新词']);
+  });
 
   it('两个标签页各加各的规则，两边都留得住', () => {
     startFrom();

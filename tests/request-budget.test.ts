@@ -3,6 +3,11 @@ import { takeMetadataRequest } from '../src/request-budget';
 import { REQUEST_BUDGET_KEY } from '../src/constants';
 beforeEach(() => { vi.useFakeTimers(); GM_setValue(REQUEST_BUDGET_KEY, '[]'); });
 afterEach(() => vi.useRealTimers());
+it('读不到有效预算时暂停自动请求，保留计数原文', () => {
+  GM_setValue(REQUEST_BUDGET_KEY, '[123,');
+  expect(takeMetadataRequest()).toBe(false);
+  expect(GM_getValue(REQUEST_BUDGET_KEY)).toBe('[123,');
+});
 it('补充请求每分钟最多六次，刷新也不能清空预算', () => {
   for (let i = 0; i < 6; i++) expect(takeMetadataRequest()).toBe(true);
   expect(takeMetadataRequest()).toBe(false); vi.advanceTimersByTime(60001); expect(takeMetadataRequest()).toBe(true);

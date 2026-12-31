@@ -12,7 +12,13 @@ export function rememberHomeItems(items: readonly unknown[]): void {
     if (!info?.bvid) continue;
     const previous = metadata.get(info.bvid);
     // 换一换可能再次推荐同一 BV，最新响应的数值优先，转换后的 head 只补缺失字段。
-    capMapSet(metadata, info.bvid, previous && compatible(info, previous) ? mergeHomeInfo(info, previous) : info, 2000);
+    const current = previous && compatible(info, previous) ? mergeHomeInfo(info, previous) : info;
+    // 广告和直播是本次展示的属性，同一 BV 重新以普通稿件投放时不能继承旧标签。
+    if (item && typeof item === 'object' && ('goto' in item || 'card_goto' in item)) {
+      current.isAd = info.isAd;
+      current.isLive = info.isLive;
+    }
+    capMapSet(metadata, info.bvid, current, 2000);
   }
 }
 

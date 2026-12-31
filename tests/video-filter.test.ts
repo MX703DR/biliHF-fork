@@ -27,6 +27,26 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('渲染前的视频判定', () => {
+  it('同一 BV 的下一批响应使用最新点赞数，同一批的不同卡片也独立判定', async () => {
+    CONFIG.block.minLikes = 100; rebuildRules();
+    const first = item();
+    const second = { ...first, stat: { ...first.stat, like: 120 } };
+    const json = (items: any[]) => ({ code: 0, data: { item: items } });
+    expect(await filterFeedJsonAsync(url, json([first]))).toBe(1);
+    expect(await filterFeedJsonAsync(url, json([second]))).toBe(0);
+    const both = json([first, second]);
+    expect(await filterFeedJsonAsync(url, both)).toBe(1);
+    expect(both.data.item).toEqual([second]);
+    expect(h.calls).toHaveLength(0);
+  });
+  it.each(['熔断', '截止', '失败', '超时'])('未能确定 UID 白名单时放行，覆盖%s', async (mode) => {
+    vi.useFakeTimers();
+    CONFIG.allow.uids.push('777'); CONFIG.block.keywords.push('屏蔽词'); rebuildRules();
+    h.blocked = mode === '熔断'; h.slow = mode === '超时';
+    const p = evaluateVideo({ ...info(), uid: '', title: '屏蔽词' }, mode === '截止' ? Date.now() : undefined);
+    if (h.slow) await vi.advanceTimersByTimeAsync(FILTER_WAIT_MS);
+    expect(await p).toMatchObject({ reason: null, deferred: true });
+  });
   it('默认本地模式下所有精确规则均不补发接口、不等待空白格', async () => {
     CONFIG.allowMetadataRequests = false;
     CONFIG.block.tags.push('标签'); CONFIG.block.upBio.push('简介'); CONFIG.hideCharging = true; CONFIG.block.partitions.push('游戏'); rebuildRules();

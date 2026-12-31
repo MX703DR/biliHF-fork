@@ -7,6 +7,16 @@ const url = 'https://api.bilibili.com/x/v2/reply/wbi/main?oid=123';
 const reply = (rpid: number, name: string, parent = 0, message = '普通评论') => ({ rpid, mid: rpid, parent, member: { uname: name }, content: { message }, replies: [] as any[] });
 beforeEach(() => { Object.assign(CONFIG, structuredClone(DEFAULT_CONFIG)); CONFIG.comment.enabled = true; CONFIG.comment.collapse = false; CONFIG.comment.allowMe = false; rebuildRules(); });
 describe('评论响应的数据层隐藏', () => {
+  it('超过安全整数的父评论用 rpid_str 和 parent_str 区分，实际 UP 可从 member.mid 识别', () => {
+    CONFIG.comment.userNames.push('坏人'); CONFIG.comment.hideRepliesToBlockedUsers = true; rebuildRules();
+    const a = { ...reply(9007199254740992, '坏人'), rpid_str: '9007199254740993' };
+    const b = { ...reply(9007199254740992, '路人'), rpid_str: '9007199254740992' };
+    const up = { ...reply(3, '坏人'), mid: undefined, member: { mid: '999', uname: '坏人' } };
+    const sub = { ...reply(4, '另一人', a.rpid), parent_str: a.rpid_str };
+    const json = { code: 0, data: { replies: [a, b, up, sub], upper: { mid: 999 } } };
+    expect(filterCommentJson(url, json)).toBe(2);
+    expect(json.data.replies).toEqual([b, up]);
+  });
   it('仅匹配评论主列表和楼中楼接口', () => {
     expect(isCommentUrl(url)).toBe(true); expect(isCommentUrl('https://api.bilibili.com/x/v2/reply/reply?oid=123')).toBe(true);
     expect(isCommentUrl('https://api.bilibili.com/x/v2/reply/add')).toBe(false);
