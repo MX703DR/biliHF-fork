@@ -44,8 +44,12 @@ export function bindUpdate(button: HTMLButtonElement): void {
   button.onclick = async () => {
     if (button.disabled) return;
     if (available) {
-      // 由用户再次点击直接打开固定的 .user.js 地址，交给脚本管理器确认安装。
-      window.open(updateURL, '_blank', 'noopener,noreferrer');
+      // 油猴会取消 .user.js 导航并自行打开确认页。显式使用当前页，避免留下空白标签。
+      const link = document.createElement('a');
+      link.href = updateURL;
+      link.target = '_self';
+      link.rel = 'noreferrer';
+      link.click();
       return;
     }
     button.disabled = true;

@@ -3,7 +3,7 @@
 // @name:zh-CN   biliHF-fork
 // @name:en      biliHF-fork
 // @namespace    https://github.com/MX703DR/biliHF-fork
-// @version      1.5.0
+// @version      1.5.1
 // @description  B站(bilibili/哔哩哔哩)推荐流净化与屏蔽脚本：屏蔽黑流量、引战视频、商业广告与不想看的 UP 主。支持按 标签/UP主/UID/关键词(可正则)/分区/时长/播放量/BV 精准过滤；覆盖首页/热门/排行榜/搜索/播放页/动态/评论区；白名单优先防误伤；右键一键屏蔽/拉黑(同步账号黑名单)；内置预置关键词库与规则订阅。
 // @description:en  Clean up & block the bilibili recommendation feed: hide clickbait, flame-bait, ads and unwanted UP owners. Filter by tag/UP/UID/keyword(regex)/category/duration/views/BV across home, popular, ranking, search, video, dynamic pages and comments; whitelist priority; one-click block synced to the account blacklist; preset keyword library and rule subscriptions.
 // @author       gendu-amd
@@ -34,7 +34,7 @@
 "use strict";
 (() => {
   // src/meta.js
-  var version = "1.5.0";
+  var version = "1.5.1";
   var scriptName = "biliHF-fork";
   var updateURL = "https://raw.githubusercontent.com/MX703DR/biliHF-fork/main/biliHoyoFairy.user.js";
 
@@ -8864,7 +8864,11 @@ ${r.line}`, {
     button.onclick = async () => {
       if (button.disabled) return;
       if (available) {
-        window.open(updateURL, "_blank", "noopener,noreferrer");
+        const link = document.createElement("a");
+        link.href = updateURL;
+        link.target = "_self";
+        link.rel = "noreferrer";
+        link.click();
         return;
       }
       button.disabled = true;

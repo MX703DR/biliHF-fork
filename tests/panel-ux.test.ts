@@ -41,9 +41,12 @@ describe('手动检查更新', () => {
     await expect(checkForUpdate()).rejects.toThrow('503');
     await expect(checkForUpdate()).resolves.toBe(version);
   });
-  it('只用一个按钮重试、检查和打开更新，确认前不跳转', async () => {
+  it('只用一个按钮重试和检查，确认后从当前页交给油猴，不额外打开空白标签', async () => {
     const open = vi.fn();
     vi.stubGlobal('window', { open });
+    const link = { href: '', target: '', rel: '', click: vi.fn() };
+    const createElement = vi.fn(() => link);
+    vi.stubGlobal('document', { createElement });
     const request = vi.fn().mockImplementationOnce(opts => opts.ontimeout())
       .mockImplementationOnce(opts => opts.onload({ status: 206, responseText: banner.replace(version, VERSION) }))
       .mockImplementationOnce(opts => opts.onload({ status: 206, responseText: banner.replace(version, '99.1.0') }));
@@ -58,9 +61,12 @@ describe('手动检查更新', () => {
     expect(button.textContent).toBe('已是最新');
     await click();
     expect(button.textContent).toBe('更新 v99.1.0');
-    expect(open).not.toHaveBeenCalled();
+    expect(createElement).not.toHaveBeenCalled();
     await click();
-    expect(open).toHaveBeenCalledWith(updateURL, '_blank', 'noopener,noreferrer');
+    expect(open).not.toHaveBeenCalled();
+    expect(createElement).toHaveBeenCalledWith('a');
+    expect(link).toMatchObject({ href: updateURL, target: '_self', rel: 'noreferrer' });
+    expect(link.click).toHaveBeenCalledOnce();
     expect(request).toHaveBeenCalledTimes(3);
   });
 });
