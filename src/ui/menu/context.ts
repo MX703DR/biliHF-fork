@@ -64,7 +64,7 @@ function showVideoPageUpMenu(e: MouseEvent): void {
   });
   if (info.bvid) {
     items.push({
-      icon: 'video', label: `屏蔽此视频（${info.bvid}）`,
+      icon: 'video', label: '屏蔽此视频', bvid: info.bvid,
       act: () => {
         addToList(CONFIG.block.bvids, info.bvid);
         toast(`已屏蔽视频：${info.bvid}`);
@@ -80,6 +80,7 @@ function showVideoPageUpMenu(e: MouseEvent): void {
 interface CtxItem {
   icon: Icon;
   label: string;
+  bvid?: string;
   act: () => void;
 }
 
@@ -229,7 +230,7 @@ export function onContextMenu(e: MouseEvent): void {
   if (info.bvid) {
     const bvid = info.bvid;
     items.push({
-      icon: 'video', label: `屏蔽此视频（${bvid}）`,
+      icon: 'video', label: '屏蔽此视频', bvid,
       act: () => {
         if (addToList(CONFIG.block.bvids, bvid)) {
           rememberHomeReviewCard(card, info);
@@ -270,9 +271,14 @@ function renderCtxMenu(e: MouseEvent, items: CtxItem[]) {
     row.setAttribute('role', 'menuitem');
     row.className = 'bfb-ctx-item';
     row.dataset.icon = it.icon;
-    row.innerHTML = icon(it.icon);
+    row.innerHTML = icon(it.icon, 15);
     const label = document.createElement('span');
-    label.textContent = it.label;
+    label.textContent = it.bvid ? it.label + ' ' : it.label;
+    if (it.bvid) {
+      const id = document.createElement('code');
+      id.textContent = it.bvid;
+      label.appendChild(id);
+    }
     row.appendChild(label);
     row.onclick = () => { closeCtxMenu(); it.act(); };
     menu.appendChild(row);

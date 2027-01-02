@@ -1,6 +1,6 @@
 // UserScript 元数据（构建产物的头部）。版本号单一来源在此处维护。
 // scripts/build.mjs 会把 banner 原样 prepend 到打包产物 biliHoyoFairy.user.js。
-export const version = '1.5.3';
+export const version = '1.5.4';
 export const scriptName = 'biliHF-fork';
 // 已安装的脚本使用这个更新地址，改显示名时保留入口文件名。
 export const updateURL = 'https://raw.githubusercontent.com/MX703DR/biliHF-fork/main/biliHoyoFairy.user.js';

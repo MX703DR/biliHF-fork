@@ -55,6 +55,8 @@ describe('右键菜单', () => {
     expect(root.children[0].children.map(row => row.dataset.icon)).toEqual([
       'userMinus', 'black', 'allow', 'video', 'hide', undefined, 'base',
     ]);
+    const video = root.children[0].children.find(row => row.dataset.icon === 'video');
+    expect(video?.children[0]).toMatchObject({ textContent: '屏蔽此视频 ', children: [{ textContent: 'BV101' }] });
   });
 
   it.each(['.gz_shielding_button', '.sponsorBlockCategoryPill'])('不接管卡片内其它工具的 %s', selector => {
