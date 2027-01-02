@@ -492,7 +492,7 @@ function saveConfigInner(): void {
     const drop = before - after;
     if (before > 0 && (after === 0 || drop >= SHRINK_ALERT_MIN)) {
       pushBackup(JSON.stringify(stored), 'shrink', before);
-      notify(`⚠ 规则条数从 ${before} 降到 ${after}。若非你本人操作，可在「工具 → 🗂 配置备份」里恢复。`);
+      notify(`规则条数从 ${before} 降到 ${after}。可在「本地备份」中恢复。`);
     }
   }
   adoptRules(merged);
@@ -601,7 +601,7 @@ export function exportSubscription(title: string): string {
       format: 1,
       meta: {
         title: title || '我的名单',
-        description: `由 ${APP_NAME} 导出。托管到公开 URL（GitHub raw / Gist raw）后，别人在「工具 → 规则订阅」填入即可。`,
+        description: `由 ${APP_NAME} 导出。托管到公开 URL 后，在「规则与订阅」中填写地址即可订阅。`,
         version: new Date().toISOString().slice(0, 10),
         expires: '1d',
       },

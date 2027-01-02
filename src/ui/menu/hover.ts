@@ -52,7 +52,7 @@ function ensureHoverBtns(): HoverBtns {
   const root = getOverlayRoot();
   const blk = document.createElement('div');
   blk.className = 'blk';
-  blk.textContent = '⛔ 拉黑';
+  blk.textContent = '拉黑 UP';
   blk.title = '拉黑该 UP（同步账号黑名单）';
   blk.onclick = (e: MouseEvent) => {
     e.preventDefault();
@@ -78,7 +78,7 @@ function ensureHoverBtns(): HoverBtns {
   // 「不看这个」：只隐藏当前这条视频（加入 BV 屏蔽，刷新后仍隐藏，可撤销）。比拉黑整个 UP 更轻。
   const hidev = document.createElement('div');
   hidev.className = 'hidev';
-  hidev.textContent = '🚫 不看这个';
+  hidev.textContent = '不看这个';
   hidev.title = '不再显示这个视频（按 BV 号屏蔽，刷新后仍隐藏，可在黑名单撤销）';
   hidev.onclick = (e: MouseEvent) => {
     e.preventDefault();

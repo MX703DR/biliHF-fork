@@ -2,40 +2,38 @@
 import { CONFIG } from '../../../config';
 import { rescanAfterRuleChange } from '../../../dom';
 import { bindControl, chipModel, renderListField } from '../../field';
-import { q } from '../ctx';
+import { q, setting } from '../ctx';
 import type { PanelSection } from '../ctx';
 
 export const commentSection: PanelSection = {
   tab: 'comment',
   render(host) {
     const cmt = document.createElement('div');
-    cmt.className = 'sec';
     cmt.innerHTML = `
-      <label>💬 评论区过滤</label>
-      <div class="switch"><input type="checkbox" id="bfb-cmt"> <b>启用评论区过滤</b></div>
-      <div class="hint">仅在含评论的页面生效；以下规则与视频黑名单相互独立。</div>
-      <div id="bfb-cmt-body" style="margin-top:6px">
-        <div class="switch" style="font-weight:400">评论者等级低于 <input type="number" id="bfb-cmt-level" min="0" max="6" style="width:56px"> 级则隐藏（0=不启用）</div>
-        <div class="switch"><input type="checkbox" id="bfb-cmt-noface"> 隐藏 默认头像且非会员（疑似小号、水军）</div>
-        <div class="switch"><input type="checkbox" id="bfb-cmt-bot"> 隐藏 AI 机器人发布的评论</div>
-        <div class="switch"><input type="checkbox" id="bfb-cmt-callbot"> 隐藏 召唤 AI 的评论</div>
-        <div class="switch"><input type="checkbox" id="bfb-cmt-reply-blocked"> 隐藏 回复了评论用户黑名单中用户的评论</div>
-        <div class="hint">包含直接回复一级评论，以及“回复 @用户名 :正文”形式的楼中楼回复。</div>
-        <div class="switch"><input type="checkbox" id="bfb-cmt-ad"> 隐藏 带货 / 导流广告评论</div>
-        <div class="switch"><input type="checkbox" id="bfb-cmt-callonly"> 隐藏 只含 @他人 的空评论</div>
-        <div class="switch"><input type="checkbox" id="bfb-cmt-emoji"> 隐藏 纯表情评论</div>
-        <div class="switch"><input type="checkbox" id="bfb-cmt-collapse"> 命中后折叠为一行（点击展开），而非直接隐藏</div>
-        <label style="margin-top:10px">⭐ 免过滤（白名单）</label>
-        <div class="switch"><input type="checkbox" id="bfb-cmt-up"> UP 主的评论</div>
-        <div class="switch"><input type="checkbox" id="bfb-cmt-pin"> 置顶评论</div>
-        <div class="switch"><input type="checkbox" id="bfb-cmt-me"> 我自己 / @我 的评论</div>
-      </div>`;
+      <div class="sec">${setting('cmt', '启用评论过滤', '关闭时保留以下设置和名单。')}</div>
+      <fieldset id="bfb-cmt-body">
+        <section class="sec">
+          <h3>隐藏条件</h3>
+          <label class="level-row">评论者等级低于<input type="number" id="bfb-cmt-level" min="0" max="6">级（0 表示不限）</label>
+          ${setting('cmt-noface', '使用默认头像的非会员')}
+          ${setting('cmt-bot', 'AI 机器人发布的评论')}
+          ${setting('cmt-callbot', '召唤 AI 的评论')}
+          ${setting('cmt-reply-blocked', '回复已屏蔽用户的评论', '包括直接回复和楼中楼回复，按评论用户名黑名单判断。')}
+          ${setting('cmt-ad', '带货或导流广告')}
+          ${setting('cmt-callonly', '只含 @ 提及的评论')}
+          ${setting('cmt-emoji', '纯表情评论')}
+        </section>
+        <section class="sec">
+          <h3>显示方式与例外</h3>
+          ${setting('cmt-collapse', '折叠命中评论', '开启后可点击展开，关闭后直接隐藏。')}
+          ${setting('cmt-up', '保留 UP 主的评论')}
+          ${setting('cmt-pin', '保留置顶评论')}
+          ${setting('cmt-me', '保留本人发布和 @ 我的评论')}
+        </section>
+      </fieldset>`;
     host.appendChild(cmt);
-    const cmtBody = q(cmt, '#bfb-cmt-body');
-    const syncCmtBody = () => {
-      cmtBody.style.opacity = CONFIG.comment.enabled ? '1' : '.4';
-      cmtBody.style.pointerEvents = CONFIG.comment.enabled ? 'auto' : 'none';
-    };
+    const cmtBody = q<HTMLFieldSetElement>(cmt, '#bfb-cmt-body');
+    const syncCmtBody = () => { cmtBody.disabled = !CONFIG.comment.enabled; };
     bindControl(cmt, 'bfb-cmt', CONFIG.comment, 'enabled', {
       after: () => {
         syncCmtBody();
@@ -57,19 +55,19 @@ export const commentSection: PanelSection = {
     syncCmtBody();
 
     renderListField(host, {
-      label: '🚫 评论关键词',
+      id: 'cmt-keywords', label: '评论关键词',
       placeholder: '如：引战词 或 /.../',
       hint: '评论正文命中即隐藏。普通词为包含匹配，/.../ 为正则。与视频关键词相互独立。',
       model: chipModel(CONFIG.comment.keywords, false, 'comment.keywords'),
     });
     renderListField(host, {
-      label: '🚫 评论用户名（精确）',
+      id: 'cmt-users', label: '评论用户名',
       placeholder: '精确用户名',
       hint: '按评论者用户名精确隐藏其评论。可在评论区右键用户名快捷加入。',
       model: chipModel(CONFIG.comment.userNames, false, 'comment.userNames'),
     });
     renderListField(host, {
-      label: '🚫 用户名关键词',
+      id: 'cmt-userkw', label: '用户名关键词',
       placeholder: '如：营销 或 /.../',
       hint: '按评论者昵称关键词隐藏。普通词为包含匹配，/.../ 为正则。',
       model: chipModel(CONFIG.comment.userNameKeywords, false, 'comment.userNameKeywords'),

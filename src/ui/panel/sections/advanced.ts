@@ -2,7 +2,7 @@
 import { CONFIG } from '../../../config';
 import { rescanAfterRuleChange } from '../../../dom';
 import { bindControl } from '../../field';
-import { q } from '../ctx';
+import { q, setting } from '../ctx';
 import type { PanelSection } from '../ctx';
 
 export const advancedSection: PanelSection = {
@@ -12,28 +12,28 @@ export const advancedSection: PanelSection = {
     num.className = 'sec';
     // 三项各自独立、互不依赖：任一命中即屏蔽，不是「同时满足」。
     // 每行两端都可以只填一边（单向阈值），也可以两边都填（区间外屏蔽）。
-    num.innerHTML = `<label>数值阈值</label>
+    const row = (name: string, unit: string, min: string, max: string, step = 1) =>
+      `<tr><td>${name}${unit ? '<span class="u">（' + unit + '）</span>' : ''}</td>
+       <td><input type="number" id="bfb-${min}" aria-label="${name}下限" min="0" step="${step}"></td>
+       <td><input type="number" id="bfb-${max}" aria-label="${name}上限" min="0" step="${step}"></td></tr>`;
+    num.innerHTML = `<h3>数值范围</h3>
+      <p class="hint">任一指标超出范围即屏蔽。填 0 或留空可取消该限制。</p>
       <table class="numgrid">
-        <tr><th></th><th>低于则屏蔽</th><th>高于则屏蔽</th></tr>
-        <tr>
-          <td>播放量</td>
-          <td><input type="number" id="bfb-minviews" min="0" step="0.1"><span class="u">万</span></td>
-          <td><input type="number" id="bfb-maxviews" min="0" step="0.1"><span class="u">万</span></td>
-        </tr>
-        <tr>
-          <td>点赞数</td>
-          <td><input type="number" id="bfb-minlikes" min="0" step="1"><span class="u"></span></td>
-          <td><input type="number" id="bfb-maxlikes" min="0" step="1"><span class="u"></span></td>
-        </tr>
-        <tr>
-          <td>时长</td>
-          <td><input type="number" id="bfb-dmin" min="0" step="1"><span class="u">秒</span></td>
-          <td><input type="number" id="bfb-dmax" min="0" step="1"><span class="u">秒</span></td>
-        </tr>
+        <tr><th>指标</th><th>低于则屏蔽</th><th>高于则屏蔽</th></tr>
+        ${row('播放量', '万', 'minviews', 'maxviews', .1)}
+        ${row('点赞数', '', 'minlikes', 'maxlikes')}
+        ${row('时长', '秒', 'dmin', 'dmax')}
       </table>
-      <div class="hint">留空或 0 = 该项不启用。三项<b>各自独立</b>，任一命中即屏蔽；同一行两端都填则表示「区间之外的屏蔽」。<br>点赞数优先使用页面已有响应。开启下方「精确过滤」也可使用本地元数据缓存；缺失字段默认放行，不逐视频联网、不在卡片显示后迟到隐藏。当前接口是否带点赞数，可在「工具 → 运行自检」查看。</div>`;
+      <div class="hint" id="bfb-range-notice" role="status"></div>`;
     host.appendChild(num);
-    const numOpts = { number: true, after: rescanAfterRuleChange };
+    const validate = () => {
+      const b = CONFIG.block;
+      const invalid = [b.maxViews && b.minViews > b.maxViews && '播放量', b.maxLikes && b.minLikes > b.maxLikes && '点赞数',
+        b.maxDuration && b.minDuration > b.maxDuration && '时长'].filter(Boolean);
+      q(num, '#bfb-range-notice').textContent = invalid.length ? invalid.join('、') + '的下限高于上限，所有带该数据的视频都会被屏蔽。' : '';
+    };
+    validate();
+    const numOpts = { number: true, after: () => { validate(); rescanAfterRuleChange(); } };
     bindControl(num, 'bfb-minviews', CONFIG.block, 'minViews', numOpts);
     bindControl(num, 'bfb-maxviews', CONFIG.block, 'maxViews', numOpts);
     bindControl(num, 'bfb-minlikes', CONFIG.block, 'minLikes', { ...numOpts, int: true });
@@ -45,40 +45,38 @@ export const advancedSection: PanelSection = {
     spam.className = 'sec';
     // 营销号是**复合**条件（低赞率 + 高播放同时成立），跟上面那张表的「各自独立」语义不同，
     // 混在一起会让人以为那些行之间也是「且」。单独一块，语义自明。
-    spam.innerHTML = `<label>营销号识别</label>
-      <div class="switch" style="font-weight:400">点赞率低于 <input type="number" id="bfb-spamratio" min="0" max="100" step="0.1" style="width:56px"> %
-        <b>且</b> 播放量 ≥ <input type="number" id="bfb-spamviews" min="0" step="1" style="width:56px"> 万</div>
-      <div class="hint">两个条件<b>同时</b>成立才判为营销号——搬运号常表现为「高播放、极低赞」。填 0 不启用。它同样依赖点赞数，生效条件与上面那条一致。</div>`;
+    spam.innerHTML = `<h3>营销号识别</h3>
+      <div class="pair">
+        <label>点赞率低于（%）<input type="number" id="bfb-spamratio" min="0" max="100" step="0.1"></label>
+        <label>播放量达到（万）<input type="number" id="bfb-spamviews" min="0" step="1"></label>
+      </div>
+      <div class="hint">同时满足两个条件才屏蔽。点赞率填 0 可关闭。</div>`;
     host.appendChild(spam);
     bindControl(spam, 'bfb-spamratio', CONFIG.block, 'spamLikeRatio', numOpts);
     bindControl(spam, 'bfb-spamviews', CONFIG.block, 'spamMinViews', { ...numOpts, int: true });
 
     const feed = document.createElement('div');
     feed.className = 'sec';
-    feed.innerHTML = `<label>信息流加载</label>
-      <div class="switch"><input type="checkbox" id="bfb-boost"> 增大首页推荐每批加载数量</div>
-      <div class="hint">每批多取一些视频，删除命中项后信息流更饱满，下次加载生效。<br>⚠ B 站推荐接口大多已带 <b>WBI 签名</b>（签名覆盖全部参数），这类接口上本功能<b>不会生效</b>——脚本跳过改写而不是把请求改坏。</div>`;
+    feed.innerHTML = setting('boost', '增大首页推荐每批加载数量', '只对未签名的请求生效，自动跳过带 WBI 签名的请求。');
     host.appendChild(feed);
     bindControl(feed, 'bfb-boost', CONFIG, 'boostFeedLoad');
 
     const api = document.createElement('div');
     api.className = 'sec api';
     api.innerHTML = `
-      <label>🛰 精确过滤</label>
-      <div class="switch"><input type="checkbox" id="bfb-api"> <b>启用精确过滤</b></div>
-      <div class="hint">使用页面原本加载的标签、UP 简介、详情及本地缓存，在显示前判定。默认不额外访问 B 站，缺失字段放行；缓存最长保留 7 天（简介 1 天），不随规则备份上传。</div>
-      <div id="bfb-api-body" style="margin-top:6px">
-        <div class="switch"><input type="checkbox" id="bfb-charging"> 屏蔽充电专属视频</div>
-        <div class="switch"><input type="checkbox" id="bfb-metadata-network"> 允许补充联网取数（默认关闭）</div>
-        <div class="hint">仅在缺少字段时取数：串行、间隔至少 1 秒，最多 6 次/分钟、60 次/24 小时；到限或超时放行。可能增加风控风险。该授权不随配置导入或云端恢复开启；手动账号拉黑所需解析不受此开关影响。</div>
-      </div>`;
+      ${setting('api', '精确过滤', '使用页面已有的标签、简介和详情。缺少数据时默认放行。')}
+      <fieldset id="bfb-api-body">
+        ${setting('charging', '屏蔽充电专属视频')}
+        ${setting('metadata-network', '允许补充联网取数', '仅在缺少数据时请求 B 站，可能触发风控。默认关闭。')}
+      </fieldset>
+      <details class="help"><summary>缓存与请求限制</summary><div class="hint">
+        简介缓存 1 天，其他数据最长 7 天。缓存不会随备份上传。<br>
+        补充请求间隔至少 1 秒，每分钟最多 6 次，每 24 小时最多 60 次。超时或达到上限时放行。<br>
+        导入或恢复配置不会开启此权限。手动拉黑时的账号解析单独处理。
+      </div></details>`;
     host.appendChild(api);
-    const apiBody = q(api, '#bfb-api-body');
-    // 未启用精确过滤时把子项置灰禁用：这些开关不联网就不会生效，直接可点会造成「设了没用」的误解
-    const syncApiBody = () => {
-      apiBody.style.opacity = CONFIG.apiFilters ? '1' : '.4';
-      apiBody.style.pointerEvents = CONFIG.apiFilters ? 'auto' : 'none';
-    };
+    const apiBody = q<HTMLFieldSetElement>(api, '#bfb-api-body');
+    const syncApiBody = () => { apiBody.disabled = !CONFIG.apiFilters; };
     bindControl(api, 'bfb-api', CONFIG, 'apiFilters', {
       after: () => {
         syncApiBody();

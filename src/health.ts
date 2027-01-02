@@ -133,7 +133,7 @@ export function likesDataWarning(hasLikeRule: boolean): string | null {
 export function healthNotes(): string[] {
   const n: string[] = [];
   if (health.feedMatched === 0 && health.feedLike === 0) {
-    n.push('本页尚未发生推荐流接口请求，拦截层暂无用武之地——B 站首屏是服务端直出的，滚动或点「换一换」加载更多后再看这里。当前屏蔽由 DOM 兜底层完成。');
+    n.push('本页尚未发生推荐流接口请求。首屏可以直接使用页面数据，滚动加载后可再次检查。');
   }
   return n;
 }

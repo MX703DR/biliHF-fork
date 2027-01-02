@@ -1,7 +1,4 @@
-// 设置面板：外壳（Tab 条 + 分组容器 + 打开/关闭/重渲）+ 分区注册表。
-//
-// 这里只负责「骨架」与「顺序」，每个分区的内容都在 ./sections/*。想加一个新分区，
-// 写一个 { tab, render(host, ctx) } 模块并加进下面的 SECTIONS 数组即可，不必再动这个文件的其它部分。
+// 导航和搜索目标由 navigation.ts 定义，各分区首次进入时渲染并保留输入状态。
 import { APP_NAME, VERSION } from '../../constants';
 import { pageType } from '../../page';
 import { setStatsRefresh, runStatsRefresh, hasStatsRefresh, q } from './ctx';
@@ -25,229 +22,217 @@ import { healthSection } from './sections/health';
 import { ruleHealthSection } from './sections/rule-health';
 import { logSection } from './sections/log';
 
-// 顶部分组 Tab：把杂乱的长列表归类成「基础 / 黑名单 / 进阶 / 评论 / 白名单 / 工具」
-const PANEL_TABS: [id: string, label: string, tip: string][] = [
-  ['base', '⚙ 基础', '常规开关与卡片类型过滤'],
-  ['black', '🚫 黑名单', '按标题、UP 主、分区屏蔽，即时生效；以 /.../ 包裹表示正则（如 /震惊.*竟然/），否则为关键词包含匹配（不区分大小写）'],
-  ['api', '🛰 进阶', '按播放量、时长，以及标签、数据等维度精细过滤（标签类维度需开启下方「精确过滤」）'],
-  ['comment', '💬 评论', '过滤视频与动态评论区的引战、水军、营销及 AI 评论（基于评论数据隐藏，仅在含评论的页面生效，与视频规则相互独立）'],
-  ['allow', '⭐ 白名单', '命中白名单的内容永不隐藏，优先级最高'],
-  ['tools', '🧰 工具', '预置库、重置、屏蔽记录'],
-];
+import { icon } from '../icons';
+import { bindUpdate } from './update';
+import { PAGES, findSettings } from './navigation';
+import type { PageId } from './navigation';
 
-// 分区注册表：**数组顺序即面板内的显示顺序**（按 tab 分流后依次 render）。
 const SECTIONS: PanelSection[] = [
-  baseSection,
-  blackListsSection,
-  advancedSection,
-  apiListsSection,
-  commentSection,
-  allowListsSection,
-  presetsSection,
-  regexTesterSection,
-  ioSection,
-  backupsSection, // 紧跟导入导出：都是「配置的保存与找回」，放一块儿用户才想得起来它
-  webdavSection,
-  nameListSection,
-  subscriptionsSection,
-  batchBlockSection,
-  resetSection,
-  healthSection,
-  ruleHealthSection,
-  logSection,
+  baseSection, blackListsSection, advancedSection, apiListsSection, commentSection, allowListsSection,
+  presetsSection, subscriptionsSection, regexTesterSection, nameListSection, batchBlockSection,
+  ioSection, backupsSection, webdavSection, logSection, healthSection, ruleHealthSection, resetSection,
 ];
 
-let activeTab = 'base'; // 记住当前激活的 Tab（重渲时保留）
-let finderQuery = ''; // 设置搜索词（同上，重渲时保留）
-let lastFocus: HTMLElement | null = null; // 打开面板前的焦点，关闭时归还（键盘可达性）
+let activeTab: PageId = 'base';
+let lastFocus: HTMLElement | null = null;
+let panel: HTMLElement | undefined;
+let navigate: (id: PageId, target?: string) => void;
+let reload: () => void;
 
-function panelEl(): HTMLElement | null {
-  return document.getElementById('bfb-panel');
-}
-function isPanelOpen(): boolean {
-  const p = panelEl();
-  return !!(p && p.classList.contains('open'));
-}
-
-// 建壳（只建一次，不渲内容）。返回面板根节点，让调用方不必再 getElementById 一遍去处理「理论上的 null」。
 function buildPanel(): HTMLElement {
-  const exist = panelEl();
-  if (exist) return exist;
   const p = document.createElement('div');
   p.id = 'bfb-panel';
-  p.tabIndex = -1; // 可编程聚焦：打开时把焦点移入面板，便于键盘操作
+  p.tabIndex = -1;
   p.setAttribute('role', 'dialog');
-  p.setAttribute('aria-label', `${APP_NAME} 设置`);
-  // 拦住面板输入框的键盘事件，别冒泡到 B 站全局「按键即搜索」快捷键
-  ['keydown', 'keypress', 'keyup', 'input'].forEach((ev) => {
-    p.addEventListener(ev, (e: Event) => {
-      const t = e.target;
-      if (t instanceof Element && t.matches('input, textarea, select')) e.stopPropagation();
-    });
-  });
-  // Esc 关闭面板；若此刻有确认弹窗，则让弹窗先吃掉 Esc（弹窗自带 Esc=取消）。
-  document.addEventListener(
-    'keydown',
-    (e) => {
-      if (e.key !== 'Escape' || !p.classList.contains('open')) return;
-      if (document.querySelector('.bfb-modal-back')) return;
-      closePanel();
+  p.setAttribute('aria-label', APP_NAME + ' 设置');
+  p.innerHTML = `
+    <div class="bfb-header">
+      <span class="brand-icon">${icon('shield', 23)}</span>
+      <div class="brand">${APP_NAME}</div><span class="version">v<span></span></span>
+      <button id="bfb-check-update">${icon('refresh',15)}检查更新</button>
+      <button class="icon-btn x" aria-label="关闭设置面板" title="关闭 (Esc)">${icon('close',20)}</button>
+    </div>
+    <div id="bfb-update-result" role="status" hidden></div>
+    <div class="bfb-workspace">
+      <div class="bfb-side">
+        <select class="page-picker" aria-label="选择设置页面"></select>
+        <div class="bfb-finder">${icon('search',16)}<input placeholder="搜索设置" aria-label="搜索设置" autocomplete="off">
+          <button class="icon-btn" aria-label="清除搜索" hidden>${icon('close',14)}</button>
+        </div>
+        <nav class="tabs" aria-label="设置分类"></nav>
+      </div>
+      <div class="bfb-content" tabindex="-1">
+        <div class="page-head"><h2></h2><span class="page-context"></span><p></p></div>
+        <div class="bfb-results" hidden></div>
+      </div>
+    </div>`;
+  q(p, '.version span').textContent = VERSION;
+  bindUpdate(q(p, '#bfb-check-update'), q(p, '#bfb-update-result'));
+  q(p, '.x').onclick = closePanel;
+  const side = q(p, '.tabs');
+  const select = q<HTMLSelectElement>(p, '.page-picker');
+  const input = q<HTMLInputElement>(p, '.bfb-finder input');
+  const clear = q(p, '.bfb-finder button');
+  const content = q(p, '.bfb-content');
+  const results = q(p, '.bfb-results');
+  const title = q(content, 'h2');
+  const tip = q(content, '.page-head p');
+  const context = q(content, '.page-context');
+  const groups: PanelGroups = {};
+  const scroll = new Map<string, number>();
+  const ctx: PanelCtx = {
+    panel: p, groups, rerender: () => reload(),
+    invalidateLists: () => {
+      for (const id of ['black','allow','api','comment']) {
+        if (activeTab !== id) groups[id].replaceChildren();
+      }
     },
-    true
-  );
+    refreshStats: runStatsRefresh, setStatsRefresh,
+  };
+  for (const page of PAGES) {
+    if ('group' in page) {
+      const section = document.createElement('div');
+      section.className = 'nav-label';
+      section.textContent = page.group;
+      side.appendChild(section);
+    }
+    const button = document.createElement('button');
+    button.className = 'tab';
+    button.dataset.page = page.id;
+    button.innerHTML = icon(page.id) + page.name;
+    button.onclick = () => navigate(page.id);
+    side.appendChild(button);
+    select.add(new Option(page.name, page.id));
+    const group = document.createElement('div');
+    group.className = 'bfb-group';
+    group.dataset.page = page.id;
+    groups[page.id] = group;
+    content.appendChild(group);
+  }
+  select.onchange = () => navigate(select.value as PageId);
+  function rememberScroll() {
+    if (results.hidden && groups[activeTab].classList.contains('active')) scroll.set(activeTab, content.scrollTop);
+  }
+  navigate = (id, target) => {
+    rememberScroll();
+    activeTab = id;
+    const page = PAGES.find(item => item.id === id)!;
+    const group = groups[id];
+    // 第一次访问时才建表单，避免打开常规设置就渲染长名单、读取凭据和统计。
+    if (!group.childElementCount) {
+      for (const section of SECTIONS) if (section.tab === id) section.render(group, ctx);
+    }
+    for (const tab of side.querySelectorAll<HTMLElement>('.tab')) {
+      const current = tab.dataset.page === id;
+      tab.classList.toggle('active', current);
+      if (current) tab.setAttribute('aria-current', 'page'); else tab.removeAttribute('aria-current');
+    }
+    select.value = id;
+    title.textContent = page.name;
+    context.textContent = pageType();
+    tip.textContent = page.tip;
+    input.value = '';
+    clear.hidden = results.hidden = true;
+    results.replaceChildren();
+    for (const g of Object.values(groups)) g.classList.toggle('active', g === group);
+    if (id === 'log') runStatsRefresh();
+    if (id === 'health') for (const child of group.children) child.dispatchEvent(new Event('bfb-show'));
+    content.scrollTop = scroll.get(id) || 0;
+    if (target) {
+      const el = group.querySelector<HTMLElement>('#' + target);
+      if (!el) return;
+      const card = el.closest<HTMLElement>('.sec') || el;
+      const head = card.querySelector<HTMLButtonElement>('.field-head[aria-expanded="false"]');
+      head?.click();
+      for (let node = el.parentElement; node && node !== group; node = node.parentElement) {
+        if (node instanceof HTMLDetailsElement) node.open = true;
+      }
+      const focusable = el.matches('input,select,textarea') ? el : el.querySelector<HTMLElement>('input,textarea');
+      (focusable?.matches(':enabled') ? focusable : content).focus({ preventScroll: true });
+      const anchor = el.closest<HTMLElement>('.switch') || el;
+      const rect = anchor.getBoundingClientRect();
+      content.scrollTop += rect.top - content.getBoundingClientRect().top - Math.max(14, (content.clientHeight - rect.height) / 2);
+      anchor.classList.add('found');
+      setTimeout(() => anchor.classList.remove('found'), 1500);
+    }
+  };
+
+  function search() {
+    if (!input.value.trim()) { navigate(activeTab); return; }
+    rememberScroll();
+    const matches = findSettings(input.value);
+    groups[activeTab].classList.remove('active');
+    results.hidden = clear.hidden = false;
+    title.textContent = '搜索结果';
+    context.textContent = matches.length + ' 项';
+    tip.textContent = matches.length ? '选择一项，直接前往对应设置。' : '没有找到设置。试试“右键”、“备份”或“关键词”。';
+    results.replaceChildren();
+    for (const hit of matches) {
+      const button = document.createElement('button');
+      button.innerHTML = `${icon(hit.page)}<span></span><small></small>${icon('chevron', 15)}`;
+      q(button, 'span').textContent = hit.title;
+      q(button, 'small').textContent = PAGES.find(t => t.id === hit.page)!.name;
+      button.onclick = () => navigate(hit.page, hit.target);
+      results.appendChild(button);
+    }
+    content.scrollTop = 0;
+  }
+  clear.onclick = () => { navigate(activeTab); input.focus(); };
+  input.oninput = search;
+  input.onkeydown = e => {
+    if (e.isComposing) return;
+    const first = results.querySelector('button');
+    if (e.key === 'Enter') { e.preventDefault(); first?.click(); }
+    if (e.key === 'ArrowDown') { e.preventDefault(); first?.focus(); }
+  };
+  reload = () => {
+    rememberScroll();
+    setStatsRefresh(null);
+    for (const [id, group] of Object.entries(groups)) {
+      group.classList.remove('active');
+      // 批处理中的停止按钮和未保存的云端输入不能被其他页面的操作冲掉。
+      if (id === 'batch' || (id === 'cloud' && group.querySelector('[data-pending],[aria-busy="true"]'))) continue;
+      group.replaceChildren();
+    }
+    if (input.value.trim()) search(); else navigate(activeTab);
+  };
+  for (const ev of ['keydown','keypress','keyup','input']) p.addEventListener(ev, e => e.stopPropagation());
+  document.addEventListener('keydown', e => {
+    if (!p.classList.contains('open') || document.querySelector('.bfb-modal-back') || e.isComposing) return;
+    if (e.key === 'Escape' && !document.getElementById('bfb-ctxmenu')) {
+      e.stopPropagation();
+      if (!results.hidden) clear.click(); else closePanel();
+    } else if (p.contains(document.activeElement) && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      input.focus(); input.select();
+    }
+  }, true);
   document.body.appendChild(p);
   return p;
 }
 
-function renderPanel(p: HTMLElement) {
-  p.innerHTML = '';
-  setStatsRefresh(null); // 旧的刷新器指向已销毁的节点，log section 会在下面重新注册
-  const h2 = document.createElement('h2');
-  h2.innerHTML = `🛡 ${APP_NAME} <small style="font-weight:normal;opacity:.6;font-size:12px">v${VERSION} · ${pageType()}</small> <span class="x" role="button" tabindex="0" aria-label="关闭设置面板">✕</span>`;
-  p.appendChild(h2);
-  const xBtn = q(h2, '.x');
-  xBtn.onclick = closePanel;
-  xBtn.onkeydown = (e: KeyboardEvent) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      closePanel();
-    }
-  };
-
-  // —— Tab 条 + 各分组容器（一次性全部渲染，切 Tab 只切显隐，保证绑定与记录刷新始终有效）——
-  const tabBar = document.createElement('div');
-  tabBar.className = 'tabs';
-  p.appendChild(tabBar);
-  if (!PANEL_TABS.some(([id]) => id === activeTab)) activeTab = 'base';
-  const groups: PanelGroups = {};
-  PANEL_TABS.forEach(([id, label, tip]) => {
-    const tb = document.createElement('button');
-    tb.className = 'tab' + (id === activeTab ? ' active' : '');
-    tb.textContent = label;
-    tabBar.appendChild(tb);
-    const g = document.createElement('div');
-    g.className = 'bfb-group' + (id === activeTab ? ' active' : '');
-    const tipEl = document.createElement('div');
-    tipEl.className = 'grp-tip';
-    tipEl.textContent = tip;
-    g.appendChild(tipEl);
-    p.appendChild(g);
-    groups[id] = g;
-    tb.onclick = () => {
-      activeTab = id;
-      tabBar.querySelectorAll('.tab').forEach((x) => x.classList.remove('active'));
-      tb.classList.add('active');
-      Object.values(groups).forEach((x) => x.classList.remove('active'));
-      g.classList.add('active');
-      p.scrollTop = 0;
-    };
-  });
-
-  // 全局设置搜索：直接在已渲染的 DOM 上按文本过滤 .sec 块，不另建「设置项索引」——
-  // 索引会与各分区的文案漂移（改了文案忘了改索引，搜不到还不报错），而 DOM 就是唯一真相。
-  const finder = document.createElement('div');
-  finder.className = 'bfb-finder';
-  const fInput = document.createElement('input');
-  fInput.type = 'text';
-  fInput.placeholder = '搜索设置项…';
-  const fClear = document.createElement('button');
-  fClear.textContent = '✕';
-  fClear.title = '清除';
-  const fStat = document.createElement('span');
-  fStat.className = 'fst';
-  finder.append(fInput, fClear, fStat);
-  p.insertBefore(finder, tabBar.nextSibling);
-
-  let total = 0;
-  const applyFinder = () => {
-    const kw = fInput.value.trim().toLowerCase();
-    // 搜索期间跨 Tab 展示：命中的设置项可能散在好几个 Tab，逐个切过去找违背了搜索的意义。
-    Object.entries(groups).forEach(([id, g]) => {
-      const secs = Array.from(g.querySelectorAll<HTMLElement>(':scope > .sec'));
-      let shown = 0;
-      for (const sec of secs) {
-        const hit = !kw || (sec.textContent || '').toLowerCase().includes(kw);
-        sec.style.display = hit ? '' : 'none';
-        if (hit) shown++;
-      }
-      const tip = g.querySelector<HTMLElement>('.grp-tip');
-      if (tip) tip.style.display = kw ? 'none' : '';
-      g.classList.toggle('active', kw ? shown > 0 : id === activeTab);
-      total += shown;
-    });
-  };
-  const runFinder = () => {
-    total = 0;
-    applyFinder();
-    const kw = fInput.value.trim();
-    fStat.textContent = kw ? (total ? `${total} 项` : '无匹配') : '';
-    fClear.style.display = kw ? '' : 'none'; // 空的时候不摆一个没用的 ✕
-    tabBar.style.display = kw ? 'none' : '';
-    p.scrollTop = 0;
-  };
-  fInput.value = finderQuery; // 重渲后保留搜索词（与 activeTab 同理）
-  fClear.style.display = finderQuery ? '' : 'none';
-  fInput.addEventListener('input', () => {
-    finderQuery = fInput.value;
-    runFinder();
-  });
-  fClear.onclick = () => {
-    fInput.value = '';
-    finderQuery = '';
-    runFinder();
-    fInput.focus();
-  };
-
-  const ctx: PanelCtx = {
-    panel: p,
-    groups,
-    // 重渲整个面板并保持打开状态（分区改了会影响别处展示时用）
-    rerender: () => {
-      renderPanel(p);
-      p.classList.add('open');
-    },
-    refreshStats: () => runStatsRefresh(),
-    setStatsRefresh,
-  };
-
-  for (const sec of SECTIONS) {
-    const host = groups[sec.tab];
-    if (!host) continue; // 分区声明了不存在的 tab：跳过而不是让整个面板渲染失败
-    sec.render(host, ctx);
-  }
-  if (finderQuery) runFinder(); // 分区渲染完才有得筛
-}
-
-export function openPanel(): void {
-  // 只记住真正能收回焦点的元素（activeElement 静态类型只到 Element，SVG/自定义元素上没有 focus）
-  lastFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  const p = buildPanel();
-  renderPanel(p);
-  p.classList.add('open');
-  try {
-    p.focus();
-  } catch (e) {
-    /* 焦点是可达性增强，拿不到不影响面板可用 */
-  }
+export function openPanel(page?: PageId): void {
+  const p = panel ||= buildPanel();
+  if (!p.classList.contains('open')) {
+    lastFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (page && typeof page === 'string') activeTab = page;
+    reload();
+    p.classList.add('open');
+    p.focus({ preventScroll: true });
+  } else if (page && typeof page === 'string') navigate(page);
 }
 function closePanel() {
-  const p = panelEl();
-  if (p) p.classList.remove('open');
-  if (lastFocus) {
-    try {
-      lastFocus.focus();
-    } catch (e) {
-      /* 原焦点元素可能已被页面移除，归还失败无所谓 */
-    }
+  // 用户刚输入但未保存的密钥不留在已关闭的页面中。
+  for (const password of panel?.querySelectorAll<HTMLInputElement>('input[type=password]') || []) {
+    if (password.value) { password.value = ''; password.dispatchEvent(new Event('input')); }
   }
+  panel?.classList.remove('open');
+  lastFocus?.focus({ preventScroll: true });
   lastFocus = null;
 }
 export function refreshPanelIfOpen(): void {
-  const p = panelEl();
-  if (!p || !p.classList.contains('open')) return;
-  renderPanel(p);
+  if (panel?.classList.contains('open')) reload();
 }
-// 命中记账后由 stats 监听器调用：面板打开时刷新「屏蔽记录」计数（角标更新在 main 里另做）。
 export function refreshStatsIfOpen(): void {
-  if (hasStatsRefresh() && isPanelOpen()) runStatsRefresh();
+  if (activeTab === 'log' && hasStatsRefresh() && panel?.classList.contains('open')) runStatsRefresh();
 }

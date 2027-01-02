@@ -10,15 +10,14 @@ import { q } from '../ctx';
 import type { PanelSection } from '../ctx';
 
 export const subscriptionsSection: PanelSection = {
-  tab: 'tools',
+  tab: 'library',
   render(host) {
     const subSec = document.createElement('div');
     subSec.className = 'sec';
-    subSec.innerHTML = `<label>规则订阅（从 URL 自动拉取并合并黑名单）</label>
+    subSec.innerHTML = `<h3>规则订阅<button class="act ghost" id="bfb-sub-refresh">全部刷新</button></h3>
       <div class="addrow"><input type="text" id="bfb-sub-url" placeholder="订阅 URL（JSON 或文本，如 GitHub raw）"></div>
       <div class="addrow" style="margin-top:6px"><input type="text" id="bfb-sub-name" placeholder="备注名（可选）"><button id="bfb-sub-add">添加</button></div>
-      <div class="hint">订阅只并入<b>黑名单</b>的 7 个维度，不影响白名单与开关，按声明周期自动刷新。想自己维护一份，用「工具 → 导出为订阅名单」。</div>
-      <div class="toolbar" style="margin-top:8px"><button class="act ghost" id="bfb-sub-refresh">🔄 全部刷新</button></div>
+      <div class="hint">按订阅周期自动更新黑名单。白名单和开关不变。可在「本地备份」导出订阅名单。</div>
       <div id="bfb-sub-list" style="margin-top:8px"></div>`;
     host.appendChild(subSec);
 
@@ -28,10 +27,11 @@ export const subscriptionsSection: PanelSection = {
       subListEl.innerHTML = '';
       const store = loadSubStore();
       const subs = CONFIG.subscriptions || [];
+      q<HTMLButtonElement>(subSec, '#bfb-sub-refresh').disabled = !subs.length;
       if (!subs.length) {
         const e = document.createElement('div');
         e.className = 'empty';
-        e.textContent = '（暂无订阅，添加 URL 后会显示在这里）';
+        e.textContent = '暂无订阅';
         subListEl.appendChild(e);
         return;
       }

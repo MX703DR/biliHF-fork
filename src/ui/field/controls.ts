@@ -20,7 +20,12 @@ export function bindControl<T extends object, K extends keyof T & string>(root: 
   el.onchange = () => {
     let v: unknown;
     if (isCheck) v = (el as HTMLInputElement).checked;
-    else if (opts.number) v = (opts.int ? parseInt(el.value, 10) : parseFloat(el.value)) || 0;
+    else if (opts.number && el instanceof HTMLInputElement) {
+      const n = Number(el.value);
+      const bounded = Math.max(Number(el.min || 0), Math.min(Number(el.max || Infinity), Number.isFinite(n) ? n : 0));
+      v = opts.int ? Math.trunc(bounded) : bounded;
+      el.value = String(v);
+    }
     else v = el.value;
     // 唯一的断言点：控件类型由调用方按字段类型选定（数字字段配 number:true、布尔字段配 checkbox），
     // 类型系统跟不到这层对应关系。收敛在这一处，好过每个调用点各写一次。
@@ -54,6 +59,7 @@ export function renderFields(host: HTMLElement, defs: FieldDef[]): void {
   defs.forEach((f) => {
     if (f.kind === 'up') {
       renderListField(host, {
+        id: 'block-up',
         label: f.label,
         hint: f.hint,
         placeholder: '输入 UP 名 或 UID（纯数字自动识别）',
@@ -64,6 +70,7 @@ export function renderFields(host: HTMLElement, defs: FieldDef[]): void {
     }
     const arr = listOf(f.scope === 'allow' ? CONFIG.allow : CONFIG.block, f.key);
     renderListField(host, {
+      id: (f.scope || 'block') + '-' + f.key,
       label: f.label,
       hint: f.hint,
       placeholder: f.placeholder,

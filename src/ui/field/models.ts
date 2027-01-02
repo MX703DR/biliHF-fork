@@ -92,7 +92,7 @@ export function upModel(names: string[], uids: string[], namePath?: string, uidP
       const nm = CONFIG.uidNames[String(entry.value)];
       txt.textContent = nm || entry.value;
       chip.classList.add('uidchip');
-      chip.title = 'UID ' + entry.value + (nm ? '' : nameBudget > 0 ? '（正在解析名称…）' : '（名单过长，本次未解析名称）');
+      chip.title = 'UID ' + entry.value;
       if (!nm && nameBudget > 0) {
         nameBudget--;
         fetchCard(entry.value, (d) => {

@@ -10,50 +10,58 @@ import { ruleLines } from '../../../match/normalize';
 import { escapeHtml } from '../../../util';
 import { toast } from '../../toast';
 import { confirmModal } from '../../confirm';
-import { refreshPanelIfOpen } from '../../hooks';
+import { pager } from '../../pagination';
 import { q } from '../ctx';
 import type { PanelSection } from '../ctx';
 
 export const logSection: PanelSection = {
-  tab: 'tools',
+  tab: 'log',
   render(host, ctx) {
     const logSec = document.createElement('div');
     logSec.className = 'sec';
-    logSec.innerHTML =
-      `<label>🔎 屏蔽记录（本次会话共 <span id="bfb-log-count">0</span> 条） <button class="act ghost" id="bfb-log-toggle" style="float:right">展开 / 收起</button></label>` +
-      `<div class="stat" id="bfb-log-tally">分类：暂无</div>` +
-      `<div id="bfb-log-list" style="display:none;max-height:240px;overflow:auto;overscroll-behavior:contain;margin-top:6px;font-size:12px"></div>`;
+    logSec.innerHTML = `
+      <div class="metrics">
+        <div>本次拦截<b id="bfb-foot-session"></b></div>
+        <div>累计拦截<b id="bfb-foot-total"></b></div>
+        <div>保留记录<b id="bfb-log-count"></b></div>
+      </div>
+      <div class="stat" id="bfb-log-tally"></div>
+      <a class="manage" id="bfb-manage" href="${BLACKLIST_MANAGE_URL}" target="_blank" rel="noopener noreferrer">管理 B 站账号黑名单 ↗</a>`;
     host.appendChild(logSec);
-    const logList = q(logSec, '#bfb-log-list');
+    const rows = document.createElement('div');
+    rows.className = 'sec';
+    rows.innerHTML = `<h3>最近记录</h3>
+      <input id="bfb-log-search" type="search" aria-label="搜索屏蔽记录" placeholder="搜索标题、UP 主、UID、BV 号或命中原因">
+      <div class="log-pages"></div><div id="bfb-log-list"></div>`;
+    host.appendChild(rows);
+    const logList = q(rows, '#bfb-log-list');
+    const search = q<HTMLInputElement>(rows, '#bfb-log-search');
+    const pages = pager(q(rows, '.log-pages'), 10, () => refreshLog());
     const logCount = q(logSec, '#bfb-log-count');
     const logTally = q(logSec, '#bfb-log-tally');
-
-    const foot = document.createElement('div');
-    foot.className = 'sec';
-    foot.innerHTML = `<a class="manage" href="${BLACKLIST_MANAGE_URL}" target="_blank">→ 打开 B 站官方黑名单管理页（取消拉黑 / 查看人数）</a>
-      <div class="stat" style="margin-top:6px" title="「拦」来源的计数是「已从接口数据中删除」——极少数情况下那批数据最终没被页面渲染（请求重试、组件卸载），此时计数会略高于你实际少看到的条数。">累计拦截 <span id="bfb-foot-total">0</span> 次 · 本次会话 <span id="bfb-foot-session">0</span> 次</div>`;
-    host.appendChild(foot);
-    const footTotal = q(foot, '#bfb-foot-total');
-    const footSession = q(foot, '#bfb-foot-session');
+    const footTotal = q(logSec, '#bfb-foot-total');
+    const footSession = q(logSec, '#bfb-foot-session');
 
     // 头部计数/分类/列表 三者用同一函数刷新，命中时实时更新，避免对不上
     const refreshLog = () => {
       logCount.textContent = String(blockedLog.length);
       const tally = tallyLog();
-      logTally.textContent =
-        '分类：' + (Object.keys(tally).length ? Object.entries(tally).map(([k, v]) => `${k}×${v}`).join('  ') : '暂无');
-      footTotal.textContent = String(CONFIG.blockedCount);
-      footSession.textContent = String(sessionBlocked);
-      if (logList.style.display === 'none') return;
-      logList.innerHTML = '';
-      if (!blockedLog.length) {
-        logList.innerHTML = '<div class="stat">暂无记录</div>';
+      logTally.innerHTML = Object.entries(tally).sort((a,b) => b[1] - a[1])
+        .map(([name, n]) => `<span>${escapeHtml(name)} <b>${n}</b></span>`).join('');
+      footTotal.textContent = CONFIG.blockedCount.toLocaleString();
+      footSession.textContent = sessionBlocked.toLocaleString();
+      const query = search.value.trim().toLowerCase();
+      const filtered = query ? blockedLog.filter(b => [b.title,b.up,b.uid,b.bvid,b.reason].some(x => String(x).toLowerCase().includes(query))) : blockedLog;
+      logList.replaceChildren();
+      const entries = pages.slice(filtered);
+      if (!entries.length) {
+        logList.innerHTML = query ? '<div class="empty">没有匹配的记录</div>' : '<div class="empty">本页暂无屏蔽记录</div>';
         return;
       }
       // 「这个 UID 在不在黑名单里」每行都要判一次，建一次 Set 给所有行共用。
       // 走 ruleLines 而不是 .map(String)：字段被写坏时 .map 会直接抛，把整个记录面板打空。
       const blacklisted = new Set(ruleLines(CONFIG.block.uids));
-      blockedLog.slice(0, 100).forEach((b) => {
+      entries.forEach((b) => {
         const row = document.createElement('div');
         row.className = 'log-row';
         const tx = document.createElement('span');
@@ -65,14 +73,7 @@ export const logSection: PanelSection = {
           b.bvid ||
           (b.uid ? 'UID ' + b.uid : '') ||
           '(无可辨识信息)';
-        const srcTag =
-          b.src === 'BL'
-            ? '<span class="log-src net">黑</span>'
-            : b.src === 'NET'
-            ? '<span class="log-src net">拦</span>'
-            : b.src === 'CMT'
-            ? '<span class="log-src dom">评</span>'
-            : '<span class="log-src dom">隐</span>';
+        const srcTag = b.src === 'BL' ? '拉黑' : b.src === 'NET' ? '数据过滤' : b.src === 'CMT' ? '评论' : '页面过滤';
         // 超链接：UP 名 → 空间页（有 UID 才链）；标题/描述 → 视频页（有 BV 用 BV，否则用落地页，仅 http(s)）。
         // 跳转 URL 经 encodeURIComponent / 白名单 http(s) 校验 + escapeHtml 属性转义，杜绝 javascript: 等注入。
         const safeHttp = (u: string) => (u && /^https?:\/\//i.test(u) ? u : '');
@@ -81,7 +82,7 @@ export const logSection: PanelSection = {
         const A = (href: string, inner: string) => `<a class="log-link" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${inner}</a>`;
         const upHtml = b.up ? (upHref ? A(upHref, '<b>' + escapeHtml(b.up) + '</b>') : '<b>' + escapeHtml(b.up) + '</b>') + ' · ' : '';
         const descHtml = vidHref ? A(vidHref, escapeHtml(desc)) : escapeHtml(desc);
-        tx.innerHTML = `${srcTag}<span class="log-rs">[${escapeHtml(b.reason)}]</span> ${upHtml}${descHtml}`;
+        tx.innerHTML = `<div>${upHtml}${descHtml}</div><small><span class="log-src">${srcTag}</span> ${escapeHtml(b.reason)}</small>`;
         // hover 显示完整信息（标题常被截断，便于二次确认是否拉黑）：UP · 完整标题 · BV，附落地页
         tx.title =
           (b.up ? b.up + ' · ' : '') +
@@ -90,19 +91,22 @@ export const logSection: PanelSection = {
           (b.uid ? '  ·  UID ' + b.uid : '') +
           (b.link ? '\n' + b.link : '');
         row.appendChild(tx);
+        const actions = document.createElement('div');
+        actions.className = 'row-actions';
+        row.appendChild(actions);
         // 放行（撤销/防误伤）：把该 UP 加白名单，永不再拦。DOM 隐藏的立刻恢复；网络拦截删掉的需刷新页面。
-        if (b.up || b.uid) {
+        if (b.src !== 'CMT' && (b.up || b.uid)) {
           const pass = document.createElement('button');
           pass.className = 'log-pass';
-          pass.textContent = '✅放行';
+          pass.textContent = '放行';
           pass.title = '误伤了？把该 UP 加入白名单（永不屏蔽）。DOM 隐藏的会立即恢复，网络拦截删除的刷新后恢复。';
           pass.onclick = () => {
             if (b.uid) addToList(CONFIG.allow.uids, b.uid);
             else addToList(CONFIG.allow.upNames, b.up);
             toast(`已放行并加入白名单：${b.up || 'UID ' + b.uid}`);
-            refreshPanelIfOpen();
+            ctx.invalidateLists(); refreshLog();
           };
-          row.appendChild(pass);
+          actions.appendChild(pass);
         }
         // 误伤自愈：原因里带了具体规则时，直接定位到那一行并删。
         // 上面的「放行」只赦免这一个 UP，规则本身还会继续误伤别人——关键词类误伤的病灶
@@ -116,7 +120,7 @@ export const logSection: PanelSection = {
         if (loc) {
           const del = document.createElement('button');
           del.className = 'log-pass';
-          del.textContent = '✂删规则';
+          del.textContent = '删规则';
           del.title = `这条是被规则「${loc.line}」拦下的。删掉它（刷新后此类视频恢复推荐）。`;
           del.onclick = () => {
             confirmModal(`删除规则「${loc.line}」？此后它不再屏蔽任何视频。`, { title: '删除规则', okText: '删除', danger: true }).then((ok) => {
@@ -129,44 +133,44 @@ export const logSection: PanelSection = {
                 label: '撤销',
                 onClick: () => {
                   restoreToList(arr, loc.line, at);
-                  refreshPanelIfOpen();
+                  ctx.invalidateLists(); refreshLog();
                 },
               });
-              refreshPanelIfOpen();
+              ctx.invalidateLists(); refreshLog();
             });
           };
-          row.appendChild(del);
+          actions.appendChild(del);
         } else if (b.reason.indexOf(':') > 0 && REASON_RULE_FIELD[b.reason.slice(0, b.reason.indexOf(':'))]) {
           // 维度认得、但规则不在用户名单里 → 来自已启用的订阅。不给删除按钮（删不掉），
           // 但要说清楚，否则用户会在自己的名单里翻半天找不到这条规则。
           const hint = document.createElement('span');
           hint.className = 'log-src';
           hint.textContent = '订阅';
-          hint.title = '这条规则来自已启用的订阅，不在你自己的名单里。要停用它请到「工具 → 规则订阅」。';
-          row.appendChild(hint);
+          hint.title = '这条规则来自已启用的订阅，不在你自己的名单里。要停用它请到「规则与订阅」。';
+          actions.appendChild(hint);
         }
         // 已写入账号黑名单 → 提供「撤销拉黑」；否则提供「拉黑」。
         if (b.src === 'BL' && isBlacklisted) {
           const undo = document.createElement('button');
           undo.className = 'log-undo';
-          undo.textContent = '↩撤销';
+          undo.textContent = '撤销拉黑';
           undo.title = '撤销拉黑：账号侧移出黑名单 + 本地恢复（刷新后该 UP 恢复推荐）';
           undo.onclick = () => {
             confirmModal(`撤销拉黑「${b.up || 'UID ' + b.uid}」？将移出账号黑名单，刷新后恢复推荐。`, { title: '撤销拉黑', okText: '撤销' }).then((ok) => {
               if (!ok) return;
               undo.disabled = true;
               undo.textContent = '…';
-              unblockUp(String(b.uid), b.up, () => refreshLog());
+              unblockUp(String(b.uid), b.up, () => { ctx.invalidateLists(); refreshLog(); });
             });
           };
-          row.appendChild(undo);
-        } else if (b.up || b.uid || b.bvid) {
+          actions.appendChild(undo);
+        } else if (b.src !== 'CMT' && (b.up || b.uid || b.bvid)) {
           const blk = document.createElement('button');
           blk.className = 'log-blk';
-          blk.textContent = '⛔拉黑';
+          blk.textContent = '拉黑';
           blk.title = '拉黑该 UP（同步账号黑名单）';
           blk.onclick = () => {
-            confirmModal(`确定拉黑「${b.up || 'UID ' + b.uid || b.bvid}」并写入账号黑名单？\n刷新后不再推荐、不可一键撤销（可在此处「撤销」恢复）。`, {
+            confirmModal(`确定拉黑「${b.up || (b.uid ? 'UID ' + b.uid : b.bvid)}」并写入账号黑名单？\n刷新后不再推荐、不可一键撤销（可在此处「撤销」恢复）。`, {
               title: '拉黑确认',
               okText: '拉黑',
               danger: true,
@@ -174,19 +178,15 @@ export const logSection: PanelSection = {
               if (!ok) return;
               blk.disabled = true;
               blk.textContent = '…';
-              blacklistUp({ up: b.up, uid: b.uid, bvid: b.bvid }, () => refreshLog());
+              blacklistUp({ up: b.up, uid: b.uid, bvid: b.bvid }, () => { ctx.invalidateLists(); refreshLog(); });
             });
           };
-          row.appendChild(blk);
+          actions.appendChild(blk);
         }
         logList.appendChild(row);
       });
     };
-    q(logSec, '#bfb-log-toggle').onclick = () => {
-      logList.style.display = logList.style.display === 'none' ? 'block' : 'none';
-      refreshLog();
-    };
+    search.oninput = () => { pages.reset(); refreshLog(); };
     ctx.setStatsRefresh(refreshLog);
-    refreshLog();
   },
 };

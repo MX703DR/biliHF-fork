@@ -22,6 +22,7 @@ export interface FieldModel {
 }
 
 export interface ListFieldOpts {
+  id: string;
   label: string;
   model: FieldModel;
   hint?: string;

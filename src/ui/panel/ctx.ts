@@ -6,10 +6,11 @@
 // 依赖方向：index → sections → ctx。sections 之间互不 import，也不反向 import index，
 // 因此不会成环；需要「重渲整个面板」时调 ctx.rerender()。
 
-// 各分组 Tab 的容器元素（键与 PANEL_TABS 的 id 一致）。
+// 各分组 Tab 的容器元素（键与 PAGES 的 id 一致）。
 export type PanelGroups = Record<string, HTMLElement>;
 
 export interface PanelCtx {
+  invalidateLists: () => void;
   panel: HTMLElement; // 面板根节点
   groups: PanelGroups; // 各 Tab 的内容容器
   rerender: () => void; // 重建整个面板并保持打开（改动了会影响其它分区展示时调用）
@@ -19,8 +20,20 @@ export interface PanelCtx {
 
 // 一个面板分区：声明它属于哪个 Tab，以及怎么把自己渲染进去。
 export interface PanelSection {
-  tab: string; // PANEL_TABS 的 id
+  tab: import('./navigation').PageId;
   render: (host: HTMLElement, ctx: PanelCtx) => void;
+}
+
+// 同一分区的两种批量任务共用账号。停止按钮放在 fieldset 之外，等待期间仍可操作。
+export function setBatchBusy(host: HTMLElement, busy: boolean): void {
+  for (const group of host.querySelectorAll<HTMLFieldSetElement>('fieldset[data-batch-actions]')) {
+    group.disabled = busy;
+  }
+}
+
+// 仅用于内置设置文案。整行可点击，标题和说明在左，开关在右。
+export function setting(id: string, label: string, hint = ''): string {
+  return `<label class="switch"><span>${label}${hint ? '<small>' + hint + '</small>' : ''}</span><input type="checkbox" role="switch" aria-label="${label}" id="bfb-${id}"></label>`;
 }
 
 // 面板内部的元素取值器。面板的 HTML 是本模块自己用模板字符串渲染出来的**静态**结构，

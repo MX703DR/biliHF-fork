@@ -23,6 +23,7 @@ function baseModal<T>(
 ): Promise<T | null> {
   return new Promise((resolve) => {
     if (current) current.close(); // 叠加：先收掉旧弹窗（移除监听 + resolve(null)）
+    const previous = document.activeElement;
     const back = document.createElement('div');
     back.className = 'bfb-modal-back';
     const box = document.createElement('div');
@@ -31,6 +32,8 @@ function baseModal<T>(
     box.setAttribute('aria-modal', 'true');
     const title = document.createElement('div');
     title.className = 'bfb-modal-title';
+    title.id = 'bfb-modal-title';
+    box.setAttribute('aria-labelledby', title.id);
     title.textContent = opts.title || '确认操作';
     box.appendChild(title);
 
@@ -41,6 +44,7 @@ function baseModal<T>(
       done = true;
       document.removeEventListener('keydown', onKey, true);
       back.remove();
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
       if (current === ctl) current = null;
       resolve(v);
     };
@@ -48,18 +52,30 @@ function baseModal<T>(
     const submit = () => settle(valueGetter());
     const cancel = () => settle(null);
     const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
         cancel();
-      } else if (e.key === 'Enter') {
+      } else if (e.key === 'Enter' && e.target instanceof HTMLInputElement && box.contains(e.target)) {
         e.preventDefault();
         e.stopPropagation();
         submit();
+      } else if (e.key === 'Tab') {
+        const options = Array.from(box.querySelectorAll<HTMLElement>('input,button'));
+        const index = options.findIndex(el => el === document.activeElement);
+        e.preventDefault();
+        options[(index + (e.shiftKey ? -1 : 1) + options.length) % options.length]?.focus();
       }
     };
 
     const filled = fill(box, submit, cancel);
+    box.addEventListener('keydown', e => e.stopPropagation());
+    const msg = box.querySelector('.bfb-modal-msg');
+    if (msg) {
+      msg.id = 'bfb-modal-msg';
+      box.setAttribute('aria-describedby', msg.id);
+    }
     valueGetter = filled.value;
     back.appendChild(box);
     (document.body || document.documentElement).appendChild(back);
@@ -111,6 +127,7 @@ export function promptModal(message: string, opts: PromptOpts = {}): Promise<str
     const input = document.createElement('input');
     input.type = 'text';
     input.className = 'bfb-modal-input';
+    input.setAttribute('aria-labelledby', 'bfb-modal-msg');
     if (opts.placeholder) input.placeholder = opts.placeholder;
     if (opts.value) input.value = opts.value;
     box.appendChild(input);

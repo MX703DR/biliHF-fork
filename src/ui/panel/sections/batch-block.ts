@@ -1,96 +1,96 @@
-// 批量拉黑当前页：扫描本页所有被屏蔽的卡片并拉黑其 UP。
+// 批量拉黑当前页：先从已屏蔽卡片和本地缓存读取 UID。仅在用户确认后查询缺失项。
 import { CONFIG } from '../../../config';
 import { ATTR_BLOCKED } from '../../../constants';
 import { doBlacklistMany } from '../../../blacklist';
-import type { BlockTarget, BlockResult, BlockProgress } from '../../../blacklist';
 import { extractCardInfo } from '../../../cardinfo';
 import { fetchView, cachedUid } from '../../../api';
 import { toast } from '../../toast';
 import { confirmModal } from '../../confirm';
 import { refreshPanelIfOpen } from '../../hooks';
-import { q } from '../ctx';
+import { q, setBatchBusy } from '../ctx';
 import type { PanelSection } from '../ctx';
 
 export const batchBlockSection: PanelSection = {
-  tab: 'tools',
+  tab: 'batch',
   render(host) {
     const batch = document.createElement('div');
     batch.className = 'sec';
-    batch.innerHTML = `<label>批量拉黑</label>
-      <button class="act" id="bfb-batch-block" style="width:100%">⛔ 拉黑当前页所有已屏蔽的 UP</button>
-      <div class="hint">扫描本页所有被屏蔽的卡片并拉黑其 UP；无法获取 UID 的将通过 BV 号联网解析。此操作写入账号黑名单、不可一键撤销，执行前会二次确认。</div>`;
+    batch.innerHTML = `<h3>当前页面</h3>
+      <div class="hint">将本页已屏蔽卡片的 UP 主加入账号黑名单。缺少 UID 时会联网解析，无法一键撤销。</div>
+      <div class="toolbar">
+        <fieldset data-batch-actions><button class="act danger" id="bfb-batch-block">批量拉黑本页已屏蔽的 UP 主</button></fieldset>
+        <button class="act ghost" id="bfb-batch-stop" hidden>停止</button>
+      </div>
+      <div class="stat" id="bfb-batch-status" role="status"></div>`;
     host.appendChild(batch);
-
-    q(batch, '#bfb-batch-block').onclick = () => {
+    const status = q(batch, '#bfb-batch-status');
+    const stop = q<HTMLButtonElement>(batch, '#bfb-batch-stop');
+    const finish = (text: string) => {
+      status.textContent = text;
+      setBatchBusy(host, false);
+      stop.hidden = true;
+      stop.onclick = null;
+    };
+    q(batch, '#bfb-batch-block').onclick = async () => {
       const blocked = document.querySelectorAll('[' + ATTR_BLOCKED + ']');
-      if (!blocked.length) {
-        toast('当前页还没有被屏蔽的卡片，先用规则屏蔽再批量拉黑');
+      const users = new Map<string, string>();
+      const missing = new Map<string, string>();
+      let skipped = 0;
+      for (const card of blocked) {
+        const i = extractCardInfo(card);
+        const uid = i.uid || (i.bvid && cachedUid(i.bvid));
+        if (uid) users.set(String(uid), i.up || '');
+        else if (i.bvid) missing.set(i.bvid, i.up || '');
+        else skipped++;
+      }
+      if (!users.size && !missing.size) {
+        status.textContent = blocked.length ? '已屏蔽的卡片中没有可识别的 UID 或 BV 号。' : '当前页还没有被屏蔽的卡片。';
         return;
       }
-      const direct: BlockTarget[] = []; // 卡片直接带 UID
-      const toResolve: { bvid: string; name: string }[] = []; // 只有 BV，需联网反查
-      let noInfo = 0;
-      blocked.forEach((card) => {
-        const i = extractCardInfo(card); // 实时重抠，避免首屏缓存空值
-        const cu = !i.uid && i.bvid ? cachedUid(i.bvid) : '';
-        if (i.uid) direct.push({ uid: String(i.uid), name: i.up || '' });
-        else if (cu) direct.push({ uid: cu, name: i.up || '' });
-        else if (i.bvid) toResolve.push({ bvid: i.bvid, name: i.up || '' });
-        else noInfo++;
-      });
-      const est = direct.length + toResolve.length;
-      if (!est) {
-        toast(`本页 ${blocked.length} 张已屏蔽，但都拿不到 UID/BV，无法拉黑`);
-        return;
-      }
-      const slowTip = toResolve.length ? `\n其中 ${toResolve.length} 位需联网解析 UID（稍慢）` : '';
-      const skipTip = noInfo ? `\n（${noInfo} 张信息不足已跳过）` : '';
+      const lookup = missing.size ? `另有 ${missing.size} 个视频需联网查询 UID。${CONFIG.blacklistCollab ? '解析时会包括联合作者。' : ''}` : '';
+      const skip = skipped ? `已跳过 ${skipped} 张缺少 UID 和 BV 号的卡片。` : '';
+      if (!await confirmModal(`已识别 ${users.size} 位 UP 主。${lookup}${skip}\n\n确认后将去重并写入账号黑名单。停止只会取消后续操作，已拉黑的用户需手动解除。`, {
+        title: '批量拉黑确认', okText: '确认拉黑', danger: true,
+      })) return;
 
-      const runBlacklist = (all: BlockTarget[]) => {
-        const btn = q<HTMLButtonElement>(batch, '#bfb-batch-block');
-        const origLabel = btn.textContent || '';
-        btn.disabled = true;
-        toast(`开始拉黑 ${all.length} 位…`);
-        doBlacklistMany(
-          all,
-          (r: BlockResult) => {
-            btn.disabled = false;
-            btn.textContent = origLabel;
-            toast(`批量拉黑完成：新拉黑 ${r.added}，已在黑名单 ${r.already}${r.failed.length ? `，失败 ${r.failed.length}（多为未登录/风控/已满）` : ''}`);
-            refreshPanelIfOpen();
-          },
-          (pg: BlockProgress) => {
-            btn.textContent = pg.paused ? `⚠ 风控暂停 ${pg.wait}s · ${pg.done}/${pg.total}` : `拉黑中 ${pg.done}/${pg.total}…`;
+      setBatchBusy(host, true);
+      stop.hidden = false;
+      stop.disabled = false;
+      let cancelled = false;
+      let cancel = () => { cancelled = true; };
+      stop.onclick = () => {
+        stop.disabled = true;
+        status.textContent = '正在停止，等待当前请求完成…';
+        cancel();
+      };
+      // 每次只查一个 BV，停止后不再排队，也不会进入账号写入阶段。
+      let done = 0;
+      for (const [bvid, name] of missing) {
+        status.textContent = `正在解析 UID · ${++done}/${missing.size}`;
+        await new Promise<void>(resolve => fetchView(bvid, d => {
+          if (d?.owner?.mid) users.set(String(d.owner.mid), d.owner.name || name);
+          else skipped++;
+          if (CONFIG.blacklistCollab && Array.isArray(d?.staff)) {
+            for (const s of d.staff) if (s?.mid) users.set(String(s.mid), s.name || '');
           }
-        );
-      };
-
-      const proceed = () => {
-        if (!toResolve.length) {
-          runBlacklist(direct);
-          return;
-        }
-        toast(`正在解析 ${toResolve.length} 个 UID…`);
-        const resolved: BlockTarget[] = [];
-        let pending = toResolve.length;
-        toResolve.forEach((t) => {
-          fetchView(t.bvid, (d) => {
-            if (d && d.owner) resolved.push({ uid: String(d.owner.mid), name: d.owner.name || t.name });
-            if (CONFIG.blacklistCollab && d && Array.isArray(d.staff)) {
-              d.staff.forEach((s: { mid: number | string; name?: string }) => resolved.push({ uid: String(s.mid), name: s.name || '' }));
-            }
-            if (--pending === 0) runBlacklist(direct.concat(resolved));
-          }, undefined, true);
-        });
-      };
-
-      confirmModal(`将拉黑当前页约 ${est} 位 UP。${slowTip}${skipTip}\n\n会写入账号黑名单且不可一键撤销。`, {
-        title: '批量拉黑确认',
-        okText: `拉黑约 ${est} 位`,
-        danger: true,
-      }).then((ok) => {
-        if (ok) proceed();
-      });
+          resolve();
+        }, undefined, true));
+        if (cancelled) return finish('已停止解析，未写入账号黑名单。');
+      }
+      if (!users.size) return finish('没有解析到 UID，未写入账号黑名单。');
+      status.textContent = `准备拉黑 ${users.size} 位 UP 主…`;
+      const task = doBlacklistMany(
+        Array.from(users, ([uid, name]) => ({ uid, name })),
+        r => {
+          const msg = `${r.cancelled ? '已停止' : '批量拉黑完成'} · 已处理 ${r.done}/${r.total}，新增 ${r.added}，已在名单 ${r.already}，失败 ${r.failed.length}` +
+            (skipped ? `，未识别 ${skipped} 项` : '');
+          finish(msg);
+          toast(msg, r.failed.length ? 'warn' : 'success');
+          refreshPanelIfOpen();
+        },
+        pg => { status.textContent = `${pg.paused ? '风控暂停 ' + pg.wait + 's' : '拉黑中'} · ${pg.done}/${pg.total}`; }
+      );
+      cancel = () => task.cancel();
     };
   },
 };

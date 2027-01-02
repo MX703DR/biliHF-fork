@@ -23,7 +23,7 @@ export function updateBadge(): void {
   b.title = (degraded ? '⚠ 拦截可能已失效，点击查看运行自检' : '点击打开设置') +
     (CONFIG.lockBadgePosition ? '；已锁定在右下角' : '；拖拽可移动');
   b.textContent = CONFIG.enabled ? `${degraded ? '⚠' : '🛡'} 已拦截 ${sessionBlocked}（共${CONFIG.blockedCount}）` : '🛡 已暂停';
-  installBadgeDrag(b, openPanel);
+  installBadgeDrag(b, () => openPanel(CONFIG.enabled && healthDegraded() ? 'health' : undefined));
   setBadgeLocked(b, CONFIG.lockBadgePosition);
 }
 
@@ -32,6 +32,7 @@ function toastContainer(): HTMLElement {
   if (!c) {
     c = document.createElement('div');
     c.id = 'bfb-toasts';
+    c.setAttribute('role', 'status');
     document.body.appendChild(c);
   }
   return c;

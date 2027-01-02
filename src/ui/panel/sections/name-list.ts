@@ -1,5 +1,4 @@
 // 名单批量处理：粘贴 / 文件 / URL 载入一批 UID 或名称 → 仅屏蔽（本地）或 拉黑（写账号黑名单）。
-// 归到「导入/导出」一族，注册顺序紧跟 io section。
 import { CONFIG, saveConfig } from '../../../config';
 import { doBlacklistMany, importAccountBlacklist, REL_ERR } from '../../../blacklist';
 import { riskGuard } from '../../../api';
@@ -11,34 +10,51 @@ import { escapeHtml } from '../../../util';
 import { toast } from '../../toast';
 import { confirmModal, promptModal } from '../../confirm';
 import { gmRequest } from '../../../gm';
-import { q } from '../ctx';
+import { q, setBatchBusy } from '../ctx';
 import type { PanelSection } from '../ctx';
 
 export const nameListSection: PanelSection = {
-  tab: 'tools',
+  tab: 'batch',
   render(host, ctx) {
     const listSec = document.createElement('div');
     listSec.className = 'sec';
-    listSec.innerHTML = `<label>名单批量处理（粘贴 / 文件 / URL）</label>
-      <textarea id="bfb-list-input" class="bfb-listta" rows="4" placeholder="粘贴一批 UID 或 UP 名，空格、逗号、换行、分号均可分隔。&#10;纯数字识别为 UID，其余识别为 UP 名；也支持 uid:123、up:名字 前缀。"></textarea>
+    listSec.innerHTML = `<h3>批量添加 UP 主</h3>
+      <div class="hint">用空格、逗号、换行或分号分隔。3 位及以上纯数字按 UID 识别，也可用 uid: 或 up: 指定类型。</div>
+      <fieldset data-batch-actions>
+      <textarea id="bfb-list-input" class="bfb-listta" rows="4" aria-label="批量添加 UP 主" placeholder="粘贴 UID 或 UP 主名"></textarea>
+      <div class="stat" id="bfb-list-preview" role="status"></div>
       <div class="toolbar" style="margin-top:6px">
-        <button class="act ghost" id="bfb-list-file">📁 从文件载入</button>
-        <button class="act ghost" id="bfb-list-url">🔗 从 URL 载入</button>
-        <button class="act ghost" id="bfb-list-account">⬇ 从账号黑名单导回</button>
+        <button class="act ghost" id="bfb-list-file">从文件载入</button>
+        <button class="act ghost" id="bfb-list-url">从 URL 载入</button>
+        <button class="act ghost" id="bfb-list-account">从账号黑名单导回</button>
       </div>
       <div class="toolbar" style="margin-top:6px">
-        <button class="act" id="bfb-list-hide">仅屏蔽（本地）</button>
-        <button class="act ghost" id="bfb-list-block" style="color:#e74c3c">⛔ 拉黑（写账号黑名单）</button>
-        <button class="act ghost" id="bfb-list-stop" style="display:none;color:#e67e22">⏹ 停止</button>
+        <button class="act" id="bfb-list-hide">仅本地屏蔽</button>
+        <button class="act danger" id="bfb-list-block">加入账号黑名单</button>
       </div>
-      <div class="hint">「仅屏蔽」只在本地隐藏；「拉黑」会写入账号黑名单，<b>不可一键撤销</b>。「从账号黑名单导回」把账号里已拉黑的人重新填进本地名单——账号那份才是权威。仅有名称无 UID 的条目降级为本地屏蔽。</div>
-      <div id="bfb-list-status" class="stat" style="margin-top:6px;min-height:1.2em"></div>`;
+      </fieldset>
+      <button class="act ghost" id="bfb-list-stop" style="display:none">停止</button>
+      <div class="hint">仅有名称时只在本地屏蔽。导回会把已拉黑的用户直接加入本地名单。</div>
+      <div id="bfb-list-status" class="stat" role="status"></div>`;
     host.appendChild(listSec);
 
     const listTa = q<HTMLTextAreaElement>(listSec, '#bfb-list-input');
     const listStatus = q(listSec, '#bfb-list-status');
     // 输入解析的纯逻辑在 ./batch.parseNameList（可单测）
     const parseList = () => parseNameList(listTa.value);
+    const summary = q(listSec, '#bfb-list-preview');
+    const localBtn = q<HTMLButtonElement>(listSec, '#bfb-list-hide');
+    const blockBtn = q<HTMLButtonElement>(listSec, '#bfb-list-block');
+    const preview = () => {
+      const { uids, names } = parseList();
+      localBtn.disabled = !uids.length && !names.length;
+      blockBtn.disabled = !uids.length;
+      summary.textContent = listTa.value.trim()
+        ? `识别到 ${uids.length} 个 UID、${new Set(names).size} 个名称${names.length && !uids.length ? '，仅可本地屏蔽' : ''}`
+        : '';
+    };
+    listTa.oninput = preview;
+    preview();
     // 仅屏蔽：UID→block.uids，名称→block.upNames（批量去重，最后统一存盘+重扫，避免逐条重扫）
     const addLocalMany = (uids: string[], names: string[]) => {
       const n = pushUnique(CONFIG.block.uids, uids) + pushUnique(CONFIG.block.upNames, names);
@@ -59,7 +75,8 @@ export const nameListSection: PanelSection = {
         const r = new FileReader();
         r.onload = () => {
           listTa.value = (listTa.value ? listTa.value + '\n' : '') + String(r.result || '');
-          toast('已载入文件内容到输入框，确认后点 仅屏蔽 / 拉黑');
+          preview();
+          listStatus.textContent = '已载入文件，请核对后选择操作。';
         };
         r.readAsText(f);
       };
@@ -79,7 +96,8 @@ export const nameListSection: PanelSection = {
           onload: (r) => {
             if (r.status >= 200 && r.status < 300 && r.responseText) {
               listTa.value = (listTa.value ? listTa.value + '\n' : '') + r.responseText;
-              toast('已载入 URL 内容到输入框，确认后点 仅屏蔽 / 拉黑', 'success');
+              preview();
+              listStatus.textContent = '已载入网址中的名单，请核对后选择操作。';
             } else toast('载入失败：HTTP ' + r.status, 'error');
           },
           onerror: () => toast('网络错误，载入失败', 'error'),
@@ -91,12 +109,11 @@ export const nameListSection: PanelSection = {
 
     // 从权威源（账号黑名单）重建本地名单，不必对着官方网页一个个手抄。
     q(listSec, '#bfb-list-account').onclick = () => {
-      const btn = q<HTMLButtonElement>(listSec, '#bfb-list-account');
-      btn.disabled = true;
+      setBatchBusy(host, true);
       listStatus.textContent = '正在读取账号黑名单…';
       importAccountBlacklist(
         (r) => {
-          btn.disabled = false;
+          setBatchBusy(host, false);
           // 拿不到 ≠ 你的黑名单是空的：混为一谈会让用户以为账号那边也没了。
           if (!r) {
             listStatus.textContent = '❌ 读取失败：可能未登录、网络异常或触发了风控，稍后再试。你的账号黑名单本身不受影响。';
@@ -121,17 +138,20 @@ export const nameListSection: PanelSection = {
       );
     };
 
-    q(listSec, '#bfb-list-hide').onclick = () => {
+    localBtn.onclick = () => {
       const { uids, names } = parseList();
       if (!uids.length && !names.length) return toast('没解析到有效的 UID / 名称');
       const n = addLocalMany(uids, names);
+      listTa.value = '';
+      preview();
+      listStatus.textContent = `本地新增 ${n} 条，跳过 ${uids.length + names.length - n} 条重复项。`;
       toast(`已本地屏蔽：新增 ${n} 条（解析到 UID ${uids.length} / 名称 ${names.length}）`);
       ctx.rerender();
     };
 
-    q(listSec, '#bfb-list-block').onclick = () => {
+    blockBtn.onclick = () => {
       const { uids, names } = parseList();
-      if (!uids.length && !names.length) return toast('没解析到有效的 UID / 名称');
+      if (!uids.length) return;
       const est = Math.ceil(uids.length * 1.3); // 约 0.9~1.6s/个
       const nameTip = names.length ? `\n另有 ${names.length} 个只有名称（无 UID）→ 仅本地屏蔽，不写账号` : '';
       // 日限/总量提示：账号黑名单有总量上限，单日大批量更易触发风控，数量多时提醒分批。
@@ -139,20 +159,16 @@ export const nameListSection: PanelSection = {
 
       const run = () => {
         const nLocal = addLocalMany([], names); // 名称部分仅本地屏蔽
-        if (!uids.length) {
-          toast(`无 UID 可账号拉黑；已本地屏蔽 ${nLocal} 个名称`);
-          ctx.rerender();
-          return;
-        }
-        toast(`开始拉黑 ${uids.length} 个…执行期间请勿关闭面板`);
+        setBatchBusy(host, true);
         listStatus.textContent = `准备拉黑 ${uids.length} 个…`;
         const stopBtn = q<HTMLButtonElement>(listSec, '#bfb-list-stop');
-        const blockBtn = q<HTMLButtonElement>(listSec, '#bfb-list-block');
+        stopBtn.style.display = '';
         const resetButtons = () => {
+          ctx.invalidateLists();
           stopBtn.style.display = 'none';
           stopBtn.disabled = false;
-          stopBtn.textContent = '⏹ 停止';
-          blockBtn.disabled = false;
+          stopBtn.textContent = '停止';
+          setBatchBusy(host, false);
         };
         const ctl = doBlacklistMany(
           uids.map((u: string) => ({ uid: u, name: '' })),
@@ -170,16 +186,17 @@ export const nameListSection: PanelSection = {
             const failBreak = Object.entries(byCode)
               .map(([c, n]) => `${REL_ERR[c] || (c === '网络错误' ? c : 'code ' + c)}×${n}`)
               .join('、');
-            const head = r.cancelled ? `⏹ 已停止（已处理 ${r.done}/${r.total}）：` : `✅ 完成（共 ${r.total}）：`;
+            const head = r.cancelled ? `已停止（已处理 ${r.done}/${r.total}） · ` : `已完成 ${r.total} 条 · `;
             listStatus.innerHTML =
               `${head}<b>新拉黑 ${r.added}</b>` +
               (r.already ? ` · 此前已在黑名单 ${r.already}` : '') +
-              (failUids.length ? ` · <b style="color:#e74c3c">失败 ${failUids.length}</b>（${escapeHtml(failBreak)}；已回填可重试）` : '') +
-              (nLocal ? ` · 另本地屏蔽 ${nLocal} 名称` : '') +
-              `<br><span style="color:#888">官方黑名单本次新增 = 新拉黑 ${r.added} 个（“已在黑名单”的不会再叠加；如仍对不上，多为风控/已满，开调试模式看控制台 code 明细）</span>`;
+              (failUids.length ? ` · <b style="color:var(--danger)">失败 ${failUids.length}</b>（${escapeHtml(failBreak)}）` : '') +
+              (nLocal ? ` · 另本地屏蔽 ${nLocal} 个名称` : '');
             const remain = r.cancelled ? uids.slice(r.done) : []; // 停止时把未处理的一并回填，便于续传
             const refill = failUids.concat(remain);
             listTa.value = refill.length ? refill.join('\n') : '';
+            preview();
+            if (refill.length) listStatus.append('。已将失败或未处理的 UID 放回输入框。');
             toast(`${r.cancelled ? '已停止' : '完成'}：新拉黑 ${r.added}，已在黑名单 ${r.already}，失败 ${failUids.length}`);
             ctx.refreshStats();
           },
@@ -190,9 +207,6 @@ export const nameListSection: PanelSection = {
             ctx.refreshStats();
           }
         );
-        // 执行期间：禁用「拉黑」、亮出「停止」。停止只中断后续，在途请求会正常收尾。
-        blockBtn.disabled = true;
-        stopBtn.style.display = '';
         stopBtn.onclick = () => {
           stopBtn.disabled = true;
           stopBtn.textContent = '停止中…';
@@ -201,17 +215,12 @@ export const nameListSection: PanelSection = {
         };
       };
 
-      // 有 UID 才需账号写操作确认；纯名称直接走本地屏蔽（run 内已处理无 UID 分支）。
-      if (uids.length) {
-        confirmModal(
-          `将把 ${uids.length} 个 UID 写入你的账号黑名单（限速约 ${est} 秒起，触发风控会自动暂停续传、耗时更久），不可一键撤销。${nameTip}${limitTip}\n\n执行期间请保持此页面打开，可随时点「停止」中断。`,
-          { title: '批量拉黑确认', okText: `拉黑 ${uids.length} 个`, danger: true }
-        ).then((ok) => {
-          if (ok) run();
-        });
-      } else {
-        run();
-      }
+      confirmModal(
+        `将把 ${uids.length} 个 UID 写入账号黑名单，无法一键撤销。${nameTip}${limitTip}\n\n预计至少 ${est} 秒，触发风控会暂停。请保持页面打开，随时可点“停止”。`,
+        { title: '批量拉黑确认', okText: `拉黑 ${uids.length} 个`, danger: true }
+      ).then((ok) => {
+        if (ok) run();
+      });
     };
   },
 };

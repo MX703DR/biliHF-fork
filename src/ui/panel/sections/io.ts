@@ -19,15 +19,18 @@ import { promptModal } from '../../confirm';
 import { q } from '../ctx';
 import type { PanelSection } from '../ctx';
 import { APP_NAME } from '../../../constants';
+import { icon } from '../../icons';
 
 export const ioSection: PanelSection = {
-  tab: 'tools',
+  tab: 'backup',
   render(host, ctx) {
     const io = document.createElement('div');
     io.className = 'sec';
-    io.innerHTML = `<label>规则配置导入 / 导出（备份、分享给他人）</label>
-      <div class="toolbar"><button class="act" id="bfb-export">⬇ 导出为文件</button><button class="act ghost" id="bfb-import">⬆ 从文件导入</button><button class="act ghost" id="bfb-export-sub">📤 导出为订阅名单</button></div>
-      <div class="hint">导出全部规则与开关（不含统计与个人偏好）；导入时规则取<b>并集</b>，开关以导入值为准。<br>「导出为订阅名单」生成订阅格式文件——传到公开 URL，别人填进「规则订阅」即可订阅并自动更新。</div>`;
+    io.innerHTML = `<h3>配置文件</h3>
+      <div class="hint">导入时合并规则，使用文件中的过滤开关。导出不含凭据、统计和个人偏好。</div>
+      <div class="toolbar"><button class="act" id="bfb-export">${icon('down')}导出配置</button><button class="act ghost" id="bfb-import">${icon('up')}导入配置</button></div>
+      <div class="line-action"><div>分享黑名单<small>导出后可托管到公开网址，供其他人订阅。</small></div>
+      <button class="act ghost" id="bfb-export-sub">${icon('share',15)}导出订阅名单</button></div>`;
     host.appendChild(io);
 
     q(io, '#bfb-export').onclick = () => {

@@ -44,7 +44,7 @@ import { openPanel, refreshPanelIfOpen, refreshStatsIfOpen } from './ui/panel';
   // 注入 UI 回调桥：低层模块（stats 等）经此回调到面板/角标，避免 import 面板成环。
   setPanelHooks({
     refreshPanelIfOpen: () => refreshPanelIfOpen(),
-    openPanel: () => openPanel(),
+    openPanel,
   });
   // stats 命中记账后回调：更新角标 + 面板打开时刷新计数（document.body 未就绪时跳过角标）。
   setStatsListener(() => {
@@ -123,7 +123,9 @@ import { openPanel, refreshPanelIfOpen, refreshStatsIfOpen } from './ui/panel';
     // 右键菜单的关闭时机。放这儿而不是 menu 模块里的顶层副作用——那种写法在拆文件时看不见，
     // 上一轮拆 menu.ts 就把 click/scroll 两条漏搬了，菜单弹出后除非点菜单项否则不消失。
     document.addEventListener('click', safe('closeCtxMenu', closeCtxMenu), true);
-    document.addEventListener('scroll', safe('closeCtxMenu', closeCtxMenu), true);
+    document.addEventListener('scroll', safe('closeCtxMenu', (e: Event) => {
+      if (!(e.target instanceof Element && e.target.closest('#bfb-ctxmenu'))) closeCtxMenu();
+    }), true);
     document.addEventListener(
       'keydown',
       safe('closeCtxMenu', (e: KeyboardEvent) => {
@@ -158,10 +160,10 @@ import { openPanel, refreshPanelIfOpen, refreshStatsIfOpen } from './ui/panel';
     if (!CONFIG.onboarded) {
       CONFIG.onboarded = true;
       saveConfig();
-      toast('👋 已启用。点这里挑几组预置规则，一分钟配好', 'success', { label: '去挑选', onClick: openPanel }, 15000);
+      toast('已启用拦截，可从预置规则库添加规则。', 'success', { label: '去挑选', onClick: () => openPanel('library') }, 15000);
     }
 
-    GM_registerMenuCommand('打开设置面板', openPanel);
+    GM_registerMenuCommand('打开设置面板', () => openPanel());
     GM_registerMenuCommand('暂停/启用拦截', () => {
       CONFIG.enabled = !CONFIG.enabled;
       saveConfig();

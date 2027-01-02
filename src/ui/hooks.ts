@@ -1,11 +1,12 @@
 // UI 回调注入桥：低层模块（stats / dom / blacklist / subscriptions）经此回调到设置面板，
 // 避免直接 import 面板模块造成循环依赖。main 在启动时用 setPanelHooks 注册真正实现。
 type Action = () => void;
+type OpenPanel = (page?: import('./panel/navigation').PageId) => void;
 
 let _refreshPanelIfOpen: Action = () => {};
-let _openPanel: Action = () => {};
+let _openPanel: OpenPanel = () => {};
 
-export function setPanelHooks(h: { refreshPanelIfOpen?: Action; openPanel?: Action }): void {
+export function setPanelHooks(h: { refreshPanelIfOpen?: Action; openPanel?: OpenPanel }): void {
   if (h.refreshPanelIfOpen) _refreshPanelIfOpen = h.refreshPanelIfOpen;
   if (h.openPanel) _openPanel = h.openPanel;
 }
@@ -13,6 +14,6 @@ export function setPanelHooks(h: { refreshPanelIfOpen?: Action; openPanel?: Acti
 export function refreshPanelIfOpen(): void {
   _refreshPanelIfOpen();
 }
-export function openPanel(): void {
-  _openPanel();
+export function openPanel(page?: import('./panel/navigation').PageId): void {
+  _openPanel(page);
 }

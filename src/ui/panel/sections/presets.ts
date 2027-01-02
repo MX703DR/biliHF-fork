@@ -13,13 +13,13 @@ import type { PanelSection } from '../ctx';
 const API_DIM_KEYS = ['tags', 'dualTags', 'upBio'];
 
 export const presetsSection: PanelSection = {
-  tab: 'tools',
+  tab: 'library',
   render(host, ctx) {
     const preset = document.createElement('div');
     preset.className = 'sec';
     preset.innerHTML =
-      '<label>预置规则库（点击加入对应黑名单，可叠加）</label>' +
-      '<div class="hint">一键把整组规则加入「黑名单」（之后可在黑名单页增删）。需要持续更新的大名单请用「规则订阅」。</div>' +
+      '<h3>预置规则库</h3>' +
+      '<div class="hint">点击添加整组规则，自动跳过已有项。</div>' +
       '<div id="bfb-presets"></div>';
     host.appendChild(preset);
     const presetBox = q(preset, '#bfb-presets');
@@ -39,7 +39,7 @@ export const presetsSection: PanelSection = {
       toast(n ? `已加入「${p2.name}」${n} 条` : `「${p2.name}」已全部存在`);
       const needsApi = Object.keys(p2.rules || {}).some((d) => API_DIM_KEYS.includes(d));
       if (needsApi && !CONFIG.apiFilters) {
-        confirmModal(`「${p2.name}」含需联网读取（标签、简介）的规则，需开启「精确过滤」才会生效。是否现在开启？`, {
+        confirmModal(`「${p2.name}」包含标签或简介规则，需要开启精确过滤。开启后默认只读取本地数据。是否开启？`, {
           title: '开启精确过滤',
           okText: '开启',
         }).then((ok) => {
@@ -60,7 +60,7 @@ export const presetsSection: PanelSection = {
     PRESET_LIBRARY.forEach((pp) => (byCat[pp.cat] = byCat[pp.cat] || []).push(pp));
     Object.keys(byCat).forEach((cat) => {
       const cl = document.createElement('div');
-      cl.style.cssText = 'font-size:12px;color:#6e6e6e;margin:8px 0 4px';
+      cl.className = 'preset-title';
       cl.textContent = cat;
       presetBox.appendChild(cl);
       const bar = document.createElement('div');

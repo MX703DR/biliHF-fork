@@ -1,4 +1,6 @@
 // 右键菜单：视频卡 / 评论 / 播放页 UP 三种上下文，共用同一个菜单渲染。
+import { icon } from '../icons';
+import type { Icon } from '../icons';
 import { CONFIG } from '../../config';
 import { PROCESSED } from '../../constants';
 import { extractCardInfo } from '../../cardinfo';
@@ -28,7 +30,7 @@ function showVideoPageUpMenu(e: MouseEvent): void {
   const sel = selectedText();
   if (sel) {
     items.push({
-      label: `🚫 屏蔽含「${sel}」关键词`,
+      icon: 'list', label: `屏蔽含「${sel}」关键词`,
       act: () => {
         addToList(CONFIG.block.keywords, sel);
         toast(`已加入关键词：${sel}`);
@@ -37,7 +39,7 @@ function showVideoPageUpMenu(e: MouseEvent): void {
     });
   }
   items.push({
-    label: `🚫 屏蔽 UP「${label}」`,
+    icon: 'user', label: `屏蔽 UP「${label}」`,
     act: () => {
       addToList(CONFIG.block.uids, info.uid);
       toast(`已屏蔽 UP：${label}（此后不再向你推荐其视频）`);
@@ -45,7 +47,7 @@ function showVideoPageUpMenu(e: MouseEvent): void {
     },
   });
   items.push({
-    label: `⛔ 拉黑 UP「${label}」（同步账号黑名单）`,
+    icon: 'black', label: '拉黑 UP 主（同步到账号）',
     act: () => {
       confirmBlacklist(label).then((ok) => {
         if (ok) blacklistUp(info, refreshPanelIfOpen);
@@ -53,7 +55,7 @@ function showVideoPageUpMenu(e: MouseEvent): void {
     },
   });
   items.push({
-    label: `⭐ 加入白名单（永不屏蔽此 UP）`,
+    icon: 'allow', label: '将 UP 主加入白名单',
     act: () => {
       addToList(CONFIG.allow.uids, info.uid);
       toast(`已加入白名单：${label}`);
@@ -62,7 +64,7 @@ function showVideoPageUpMenu(e: MouseEvent): void {
   });
   if (info.bvid) {
     items.push({
-      label: `🚫 屏蔽此视频（${info.bvid}）`,
+      icon: 'hide', label: `屏蔽此视频（${info.bvid}）`,
       act: () => {
         addToList(CONFIG.block.bvids, info.bvid);
         toast(`已屏蔽视频：${info.bvid}`);
@@ -70,12 +72,13 @@ function showVideoPageUpMenu(e: MouseEvent): void {
       },
     });
   }
-  items.push({ label: '⚙️ 打开设置面板', act: openPanel });
+  items.push({ icon: 'base', label: '打开设置面板', act: openPanel });
 
   renderCtxMenu(e, items);
 }
 
 interface CtxItem {
+  icon: Icon;
   label: string;
   act: () => void;
 }
@@ -117,7 +120,7 @@ export function onContextMenu(e: MouseEvent): void {
       const csel = selectedText();
       if (csel) {
         citems.push({
-          label: `🚫 评论含「${csel}」关键词`,
+          icon: 'list', label: `屏蔽评论关键词「${csel}」`,
           act: () => {
             addToList(CONFIG.comment.keywords, csel);
             toast(`已加入评论关键词：${csel}`);
@@ -127,7 +130,7 @@ export function onContextMenu(e: MouseEvent): void {
       }
       if (c.uname) {
         citems.push({
-          label: `🚫 屏蔽评论用户「${c.uname}」`,
+          icon: 'user', label: `屏蔽评论用户「${c.uname}」`,
           act: () => {
             addToList(CONFIG.comment.userNames, c.uname);
             toast(`已屏蔽评论用户：${c.uname}`);
@@ -159,7 +162,7 @@ export function onContextMenu(e: MouseEvent): void {
   const sel = selectedText();
   if (sel) {
     items.push({
-      label: `🚫 屏蔽含「${sel}」关键词`,
+      icon: 'list', label: `屏蔽含「${sel}」关键词`,
       act: () => {
         addToList(CONFIG.block.keywords, sel);
         toast(`已加入关键词：${sel}`);
@@ -170,7 +173,7 @@ export function onContextMenu(e: MouseEvent): void {
   if (info.up) {
     const up = info.up;
     items.push({
-      label: `🚫 屏蔽 UP「${up}」`,
+      icon: 'user', label: `屏蔽 UP「${up}」`,
       act: () => {
         const added = info.uid ? addToList(CONFIG.block.uids, info.uid) : addToList(CONFIG.block.upNames, up);
         if (added) {
@@ -182,7 +185,7 @@ export function onContextMenu(e: MouseEvent): void {
       },
     });
     items.push({
-      label: `⛔ 拉黑 UP「${up}」（同步账号黑名单）`,
+      icon: 'black', label: '拉黑 UP 主（同步到账号）',
       act: () => {
         confirmBlacklist(up).then((ok) => {
           if (!ok) return;
@@ -193,7 +196,7 @@ export function onContextMenu(e: MouseEvent): void {
       },
     });
     items.push({
-      label: `⭐ 加入白名单（永不屏蔽此 UP）`,
+      icon: 'allow', label: '将 UP 主加入白名单',
       act: () => {
         addToList(CONFIG.allow.upNames, up);
         toast(`已加入白名单：${up}`);
@@ -204,7 +207,7 @@ export function onContextMenu(e: MouseEvent): void {
   if (info.bvid) {
     const bvid = info.bvid;
     items.push({
-      label: `🚫 屏蔽此视频（${bvid}）`,
+      icon: 'hide', label: `屏蔽此视频（${bvid}）`,
       act: () => {
         if (addToList(CONFIG.block.bvids, bvid)) {
           rememberHomeReviewCard(card, info);
@@ -216,13 +219,13 @@ export function onContextMenu(e: MouseEvent): void {
     });
   }
   items.push({
-    label: '🙈 隐藏这一张',
+    icon: 'eye', label: '临时隐藏这张卡片',
     act: () => {
       card.setAttribute(PROCESSED, '1');
       blockVideo(card, '手动', info);
     },
   });
-  items.push({ label: '⚙️ 打开设置面板', act: openPanel });
+  items.push({ icon: 'base', label: '打开设置面板', act: openPanel });
 
   renderCtxMenu(e, items);
 }
@@ -231,18 +234,42 @@ export function onContextMenu(e: MouseEvent): void {
 function renderCtxMenu(e: MouseEvent, items: CtxItem[]) {
   const menu = document.createElement('div');
   menu.id = 'bfb-ctxmenu';
-  items.forEach((it) => {
-    const row = document.createElement('div');
-    row.className = 'bfb-ctx-item';
-    row.textContent = it.label;
-    row.onclick = () => {
-      closeCtxMenu();
-      it.act();
-    };
+  menu.setAttribute('role', 'menu');
+  menu.setAttribute('aria-label', '屏蔽操作');
+  // 本地操作置顶，账号写操作单独放在分隔线下。
+  const priority = (it: CtxItem) => it.icon === 'base' ? 2 : it.icon === 'black' ? 1 : 0;
+  items.sort((a, b) => priority(a) - priority(b));
+  const rows = items.map((it, index) => {
+    if (index && priority(it)) {
+      const line = document.createElement('div');
+      line.className = 'ctx-divider';
+      menu.appendChild(line);
+    }
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.setAttribute('role', 'menuitem');
+    row.className = 'bfb-ctx-item' + (it.icon === 'black' ? ' danger' : '');
+    row.innerHTML = icon(it.icon);
+    const label = document.createElement('span');
+    label.textContent = it.label;
+    row.appendChild(label);
+    row.onclick = () => { closeCtxMenu(); it.act(); };
     menu.appendChild(row);
+    return row;
   });
+  menu.onkeydown = e => {
+    e.stopPropagation();
+    if (e.key === 'Tab') { closeCtxMenu(); return; }
+    const direction = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+    if (direction) {
+      e.preventDefault();
+      const index = rows.indexOf(document.activeElement as HTMLButtonElement);
+      rows[(index + direction + rows.length) % rows.length].focus();
+    }
+  };
   document.body.appendChild(menu);
-  menu.style.left = Math.min(e.clientX, window.innerWidth - 270) + 'px';
-  menu.style.top = Math.min(e.clientY, window.innerHeight - menu.offsetHeight - 10) + 'px';
+  menu.style.left = Math.max(8, Math.min(e.clientX, window.innerWidth - menu.offsetWidth - 8)) + 'px';
+  menu.style.top = Math.max(8, Math.min(e.clientY, window.innerHeight - menu.offsetHeight - 8)) + 'px';
   ctxMenuEl = menu;
+  rows[0]?.focus({ preventScroll: true });
 }

@@ -1,8 +1,9 @@
 // 全局常量：存储键、DOM 标记属性、风控码、内置名单等。纯数据、无副作用、无依赖（L0 叶子）。
 
-// 单一来源：直接读脚本头 @version，避免与常量双写漂移。
+import { version } from './meta.js';
+// 优先读管理器报告的已安装版本。
 export const VERSION: string =
-  (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '0.0.1';
+  (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || version;
 export const APP_NAME = 'biliHoyoFairy-MX703';
 
 export const STORE_KEY = 'bfb_config_v2';
@@ -62,8 +63,8 @@ export const STARTUP_SUMMARY_MS = 3500; // 首屏稳定后弹「本次拦截」�
 // 窗口尺寸变化后多久重算列间距修正（见 dom.fixParityGutter）。合批即可，不必跟手。
 export const GUTTER_RECALC_MS = 200;
 export const LIST_SEARCH_MIN = 8; // 名单超过这么多条才显示搜索框（三五条时肉眼就够，多一个框只是噪音）
-// 一次最多渲染多少个 chip（名单可达几千条）。截断的只是显示，批量操作仍作用于全部筛选结果。
-export const CHIP_RENDER_MAX = 300;
+// 每页的规则数。批量选择可跨页，筛选后仅操作匹配的条目。
+export const CHIP_RENDER_MAX = 18;
 // 每次渲染最多为多少个缺名字的 UID 请求 UP 名。不限的话开一次面板就是几百个请求换一轮风控。
 export const NAME_RESOLVE_MAX = 20;
 
