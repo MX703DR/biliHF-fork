@@ -24,6 +24,12 @@ beforeEach(() => {
 });
 
 describe('addShadowRoot：单一入口', () => {
+  it('不把共用菜单浮层的变化交给卡片扫描器', () => {
+    addShadowRoot({ host: { id: 'bfb-overlay-host' } } as ShadowRoot);
+    expect(shadowRoots.size).toBe(0);
+    expect(seen).toEqual([]);
+  });
+
   it('新 root 进注册表并触发一次回调', () => {
     const r = fakeRoot('a');
     addShadowRoot(r);

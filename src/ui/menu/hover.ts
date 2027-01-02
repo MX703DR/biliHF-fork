@@ -11,27 +11,7 @@ import { toast } from '../toast';
 import { refreshPanelIfOpen } from '../hooks';
 import { elementOf, findCard } from './locate';
 import { confirmBlacklist } from './shared';
-
-let overlayHost: HTMLElement | null = null;
-let overlayRoot: ShadowRoot | null = null;
-function getOverlayRoot(): ShadowRoot {
-  if (overlayRoot) return overlayRoot;
-  const host = document.createElement('div');
-  host.id = 'bfb-overlay-host';
-  host.style.cssText = 'position:fixed;inset:0;z-index:100002;pointer-events:none;contain:layout style';
-  const root = host.attachShadow({ mode: 'open' });
-  const st = document.createElement('style');
-  st.textContent =
-    '.blk{position:fixed;pointer-events:auto;background:rgba(251,114,153,.95);color:#fff;border-radius:8px;padding:4px 10px;font-size:12px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.28);font-family:system-ui,Arial;user-select:none;display:none}' +
-    '.blk:hover{background:#fb7299}' +
-    '.hidev{position:fixed;pointer-events:auto;background:rgba(45,45,52,.92);color:#fff;border-radius:8px;padding:4px 10px;font-size:12px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.28);font-family:system-ui,Arial;user-select:none;display:none}' +
-    '.hidev:hover{background:#2d2d34}';
-  root.appendChild(st);
-  (document.documentElement || document.body).appendChild(host);
-  overlayHost = host;
-  overlayRoot = root;
-  return root;
-}
+import { getOverlayRoot, overlayHost } from './overlay';
 
 // 两个浮层按钮成对存在（要么都没建，要么都建好）。用一个整体而不是两个可空变量持有它们：
 // 「建好了」这件事只判断一次，后续位置/显隐操作不必再各自判空。

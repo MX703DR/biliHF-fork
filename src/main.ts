@@ -23,7 +23,7 @@ import { isCommentTag } from './selectors';
 import { applyHotSearchStyle } from './hotsearch';
 import { scanAll, rescanAfterRuleChange } from './dom';
 import { startScanner } from './scanner';
-import { onContextMenu, onCardHover, hideHoverBtn, closeCtxMenu } from './ui/menu';
+import { onContextMenu, onCardHover, hideHoverBtn, closeCtxMenu, onMenuKeyDown, onMenuSelectionChange, getOverlayRoot } from './ui/menu';
 import { openPanel, refreshPanelIfOpen, refreshStatsIfOpen } from './ui/panel';
 /*
  * 架构（拦截优先 + DOM 兜底）：
@@ -110,6 +110,7 @@ import { openPanel, refreshPanelIfOpen, refreshStatsIfOpen } from './ui/panel';
       toast('⚠ 配置存档损坏，设置已回到默认值。原内容已备份（详见控制台），请勿急着重设规则', 'error');
     }
     updateBadge();
+    if (CONFIG.enabled && CONFIG.rightClickBlock) getOverlayRoot();
     applyHotSearchStyle();
     harvestShadowRoots(document);
     scanAll();
@@ -118,6 +119,7 @@ import { openPanel, refreshPanelIfOpen, refreshStatsIfOpen } from './ui/panel';
     refreshSubscriptions(false);
     // 事件处理全部走错误边界，单次异常不致让监听器静默失效
     document.addEventListener('contextmenu', safe('onContextMenu', onContextMenu), true);
+    document.addEventListener('selectionchange', safe('onMenuSelectionChange', onMenuSelectionChange));
     document.addEventListener('mouseover', safe('onCardHover', onCardHover), true);
     document.addEventListener('scroll', safe('hideHoverBtn', hideHoverBtn), true);
     // 右键菜单的关闭时机。放这儿而不是 menu 模块里的顶层副作用——那种写法在拆文件时看不见，
@@ -126,13 +128,7 @@ import { openPanel, refreshPanelIfOpen, refreshStatsIfOpen } from './ui/panel';
     document.addEventListener('scroll', safe('closeCtxMenu', (e: Event) => {
       if (!(e.target instanceof Element && e.target.closest('#bfb-ctxmenu'))) closeCtxMenu();
     }), true);
-    document.addEventListener(
-      'keydown',
-      safe('closeCtxMenu', (e: KeyboardEvent) => {
-        if (e.key === 'Escape') closeCtxMenu();
-      }),
-      true
-    );
+    document.addEventListener('keydown', safe('onMenuKeyDown', onMenuKeyDown), true);
 
     // 信息流的增量扫描由 ./scanner 负责，且早在 document-start 就已装好（首屏 SSR 的卡
     // 必须在解析出来的当帧判定，等到这里就已经画在屏幕上了）。此处不再另装观察器。

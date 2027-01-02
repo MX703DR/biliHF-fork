@@ -14,7 +14,7 @@ import { homeReviewLayout, reviewStyle } from './review.styles';
     #bfb-badge.warn{background:#e67e22}
 
     /* 只在脚本表面定义颜色，不影响站点原有主题。 */
-    :is(#bfb-panel,#bfb-ctxmenu,#bfb-toasts,.bfb-modal-back){
+    :is(#bfb-panel,#bfb-overlay-host,#bfb-toasts,.bfb-modal-back){
       --bg:#eef1f6;--paper:#fff;--input:#f9fbfe;--soft:#eef1f6;--hover:#e3e8f1;--line:#dce1e9;--edge:#c2cad8;
       --blue:#195cb2;--teal:#067268;--violet:#7340b6;--amber:#995308;
       --ink:#222634;--sub:#626979;--muted:#737988;--brand:#cf3566;--accent:#dc3a70;--on:#fff;--tint:#ffedf3;
@@ -24,7 +24,7 @@ import { homeReviewLayout, reviewStyle } from './review.styles';
       font-variant-numeric:tabular-nums;text-align:left;letter-spacing:normal
     }
     @media(prefers-color-scheme:dark){
-      :is(#bfb-panel,#bfb-ctxmenu,#bfb-toasts,.bfb-modal-back){
+      :is(#bfb-panel,#bfb-overlay-host,#bfb-toasts,.bfb-modal-back){
         --bg:#101219;--paper:#1e222d;--input:#141822;--soft:#313746;--hover:#40485a;--line:#343b4b;--edge:#505a70;
         --blue:#8bc2ff;--teal:#66decb;--violet:#caabff;--amber:#ffc477;
         --ink:#eff1f7;--sub:#b5baca;--muted:#a2a9b9;--brand:#ff93b7;--accent:#ff88ad;--on:#351221;--tint:#422938;
@@ -32,16 +32,16 @@ import { homeReviewLayout, reviewStyle } from './review.styles';
         --track:#505664;color-scheme:dark
       }
     }
-    :is(#bfb-panel,#bfb-ctxmenu,#bfb-toasts,.bfb-modal-back) *{box-sizing:border-box;font-family:inherit;letter-spacing:normal}
-    :is(#bfb-panel,#bfb-ctxmenu,#bfb-toasts) :is(button,input,textarea,select),.bfb-modal-back :is(button,input){margin:0;font-size:inherit;color:inherit;line-height:1.45}
-    :is(#bfb-panel,#bfb-ctxmenu,#bfb-toasts) button,.bfb-modal-back button{
+    :is(#bfb-panel,#bfb-toasts,.bfb-modal-back) *{box-sizing:border-box;font-family:inherit;letter-spacing:normal}
+    :is(#bfb-panel,#bfb-toasts) :is(button,input,textarea,select),.bfb-modal-back :is(button,input){margin:0;font-size:inherit;color:inherit;line-height:1.45}
+    :is(#bfb-panel,#bfb-toasts) button,.bfb-modal-back button{
       appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:0;
       border:1px solid transparent;background:none;color:var(--ink);border-radius:8px;
       font-size:13px;font-weight:500;cursor:pointer;padding:7px 12px;transition:background .14s,color .14s,border-color .14s
     }
-    :is(#bfb-panel,#bfb-ctxmenu,#bfb-toasts,.bfb-modal-back) button:disabled{opacity:.52;cursor:default}
-    :is(#bfb-panel,#bfb-ctxmenu,#bfb-toasts,.bfb-modal-back) :is(button,a,summary,input):focus-visible{outline:2px solid var(--brand);outline-offset:2px}
-    :is(#bfb-panel,#bfb-ctxmenu,#bfb-toasts,.bfb-modal-back) .bfb-icon{flex:none;display:block;vertical-align:middle;pointer-events:none;stroke:currentColor;fill:none}
+    :is(#bfb-panel,#bfb-toasts,.bfb-modal-back) button:disabled{opacity:.52;cursor:default}
+    :is(#bfb-panel,#bfb-toasts,.bfb-modal-back) :is(button,a,summary,input):focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+    :is(#bfb-panel,#bfb-toasts,.bfb-modal-back) .bfb-icon{flex:none;display:block;vertical-align:middle;pointer-events:none;stroke:currentColor;fill:none}
     #bfb-panel [hidden]{display:none!important}
     #bfb-panel :is(p,h2,h3,h4,fieldset){margin:0;padding:0;color:inherit;line-height:1.5}
     #bfb-panel fieldset{border:0;min-inline-size:0}
@@ -252,14 +252,6 @@ import { homeReviewLayout, reviewStyle } from './review.styles';
     #bfb-panel .rh-items .log-tx{color:var(--ink)}
     #bfb-panel #bfb-wd-devices{margin-top:12px}
     #bfb-panel .bfb-webdav-fields label{min-width:0}
-    #bfb-ctxmenu{position:fixed;z-index:100002;width:272px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);
-      border-radius:13px;background:var(--paper);border:1px solid var(--line);box-shadow:0 12px 40px #0003;padding:6px;overflow:auto;overscroll-behavior:contain}
-    #bfb-ctxmenu .bfb-ctx-item{text-align:left;display:flex;width:100%;justify-content:flex-start;gap:10px;white-space:normal;
-      padding:9px 11px;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
-    #bfb-ctxmenu .bfb-ctx-item:hover,#bfb-ctxmenu .bfb-ctx-item:focus-visible{color:var(--brand);background:var(--tint);outline:none}
-    #bfb-ctxmenu .bfb-ctx-item.danger{color:var(--danger)}
-    #bfb-ctxmenu .bfb-ctx-item.danger:hover{background:var(--danger-bg)}
-    #bfb-ctxmenu .ctx-divider{margin:5px 8px;height:1px;background:var(--line)}
     #bfb-toasts{position:fixed;right:18px;bottom:70px;z-index:100001;display:flex;flex-direction:column;gap:8px;max-width:calc(100vw - 36px);pointer-events:none}
     #bfb-toasts .bfb-toast{pointer-events:auto;display:flex;align-items:center;gap:12px;max-width:350px;cursor:pointer;padding:12px 15px;line-height:1.55;font-size:13px;
       background:var(--paper);color:var(--ink);box-shadow:0 6px 28px rgba(10,14,25,.18);border-radius:11px;border:1px solid var(--line);border-left:4px solid var(--accent)}

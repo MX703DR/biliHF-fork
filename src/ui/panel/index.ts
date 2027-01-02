@@ -231,7 +231,7 @@ function buildPanel(): HTMLElement {
   for (const ev of ['keydown','keypress','keyup','input']) p.addEventListener(ev, e => e.stopPropagation());
   document.addEventListener('keydown', e => {
     if (!p.classList.contains('open') || document.querySelector('.bfb-modal-back') || e.isComposing) return;
-    if (e.key === 'Escape' && !document.getElementById('bfb-ctxmenu')) {
+    if (e.key === 'Escape' && !e.defaultPrevented) {
       e.stopPropagation();
       if (!finder.hidden) { e.preventDefault(); cancel.click(); } else closePanel();
     } else if (p.contains(document.activeElement) && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {

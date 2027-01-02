@@ -3,7 +3,7 @@
 // @name:zh-CN   biliHF-fork
 // @name:en      biliHF-fork
 // @namespace    https://github.com/MX703DR/biliHF-fork
-// @version      1.5.1
+// @version      1.5.2
 // @description  B站(bilibili/哔哩哔哩)推荐流净化与屏蔽脚本：屏蔽黑流量、引战视频、商业广告与不想看的 UP 主。支持按 标签/UP主/UID/关键词(可正则)/分区/时长/播放量/BV 精准过滤；覆盖首页/热门/排行榜/搜索/播放页/动态/评论区；白名单优先防误伤；右键一键屏蔽/拉黑(同步账号黑名单)；内置预置关键词库与规则订阅。
 // @description:en  Clean up & block the bilibili recommendation feed: hide clickbait, flame-bait, ads and unwanted UP owners. Filter by tag/UP/UID/keyword(regex)/category/duration/views/BV across home, popular, ranking, search, video, dynamic pages and comments; whitelist priority; one-click block synced to the account blacklist; preset keyword library and rule subscriptions.
 // @author       gendu-amd
@@ -34,7 +34,7 @@
 "use strict";
 (() => {
   // src/meta.js
-  var version = "1.5.1";
+  var version = "1.5.2";
   var scriptName = "biliHF-fork";
   var updateURL = "https://raw.githubusercontent.com/MX703DR/biliHF-fork/main/biliHoyoFairy.user.js";
 
@@ -2396,7 +2396,7 @@
     for (const r of shadowRoots) fn(r);
   }
   function addShadowRoot(root) {
-    if (!root || shadowRoots.has(root) || root.host?.localName === "bfb-review-card") return;
+    if (!root || shadowRoots.has(root) || root.host?.localName === "bfb-review-card" || root.host?.id === "bfb-overlay-host") return;
     shadowRoots.add(root);
     if (root.host && isCommentTag(root.host.tagName)) commentRoots.add(root);
     onRoot(root);
@@ -4898,6 +4898,7 @@
     eye: "M2 12S6 5 12 5s10 7 10 7-4 7-10 7-10-7-10-7z M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
     hide: "M3 3l18 18M10 5a10 10 0 0 1 12 7l-3 4M6 7l-4 5s4 7 10 7l4-1M10 10a3 3 0 0 0 4 4",
     user: "M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 20c0-7 16-7 16 0",
+    userMinus: "M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M2 20c0-7 14-7 14 0M16 11h6",
     down: "M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4",
     up: "M12 15V3M7 8l5-5 5 5M4 16v4h16v-4",
     share: "M14 4h6v6M20 4 10 14M9 5H4v15h15v-5",
@@ -5422,6 +5423,59 @@
     });
   }
 
+  // src/ui/menu/overlay.ts
+  var menuCSS = `
+  #bfb-ctxmenu {
+    --width:272px;
+    position:absolute;left:clamp(8px,var(--x),100% - var(--width) - 8px);top:0;
+    z-index:1;pointer-events:auto;box-sizing:border-box;
+    /* 百分比相对菜单自身。长名字换行、窄窗口和贴边定位都由浏览器一次布局完成。 */
+    transform:translateY(clamp(8px,var(--y),100vh - 100% - 8px));
+    width:var(--width);max-width:calc(100% - 16px);max-height:calc(100% - 16px);
+    padding:6px;overflow:auto;overscroll-behavior:contain;user-select:none;
+    color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:13px;box-shadow:0 10px 32px #0003;
+  }
+  .bfb-ctx-item {
+    --tone:var(--blue);
+    appearance:none;display:flex;align-items:center;box-sizing:border-box;gap:10px;cursor:pointer;
+    width:100%;min-width:0;margin:0;padding:7px 10px;border:0;border-radius:8px;
+    font:inherit;font-size:13px;font-weight:500;line-height:1.5;text-align:left;
+    overflow-wrap:anywhere;white-space:normal;color:inherit;background:none
+  }
+  .bfb-ctx-item[data-icon="userMinus"]{--tone:var(--amber)}
+  .bfb-ctx-item[data-icon="black"]{--tone:var(--danger);color:var(--danger)}
+  .bfb-ctx-item[data-icon="allow"]{--tone:var(--success)}
+  .bfb-ctx-item[data-icon="video"]{--tone:var(--brand)}
+  .bfb-ctx-item[data-icon="hide"]{--tone:var(--violet)}
+  .bfb-ctx-item[data-icon="list"]{--tone:var(--teal)}
+  .bfb-icon {
+    flex:none;display:block;box-sizing:content-box;padding:3px;border-radius:7px;color:var(--tone);
+    background:color-mix(in srgb,currentColor 14%,transparent);pointer-events:none
+  }
+  .bfb-ctx-item:is(:hover,:focus-visible){outline:none;background:var(--soft);background:color-mix(in srgb,var(--tone) 12%,var(--paper))}
+  .bfb-ctx-item:focus-visible{box-shadow:inset 0 0 0 1px var(--tone)}
+  .ctx-divider{margin:5px 8px;height:1px;background:var(--line)}
+`;
+  var overlayHost = null;
+  var overlayRoot = null;
+  function getOverlayRoot() {
+    if (overlayRoot) {
+      if (!overlayRoot.host.isConnected) document.documentElement.appendChild(overlayRoot.host);
+      return overlayRoot;
+    }
+    const host = document.createElement("div");
+    host.id = "bfb-overlay-host";
+    host.style.cssText = "position:fixed;inset:0;z-index:100002;pointer-events:none;contain:strict";
+    const root = host.attachShadow({ mode: "open" });
+    const st = document.createElement("style");
+    st.textContent = menuCSS + ".blk{position:fixed;pointer-events:auto;background:rgba(251,114,153,.95);color:#fff;border-radius:8px;padding:4px 10px;font-size:12px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.28);font-family:system-ui,Arial;user-select:none;display:none}.blk:hover{background:#fb7299}.hidev{position:fixed;pointer-events:auto;background:rgba(45,45,52,.92);color:#fff;border-radius:8px;padding:4px 10px;font-size:12px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.28);font-family:system-ui,Arial;user-select:none;display:none}.hidev:hover{background:#2d2d34}";
+    root.appendChild(st);
+    (document.documentElement || document.body).appendChild(host);
+    overlayHost = host;
+    overlayRoot = root;
+    return root;
+  }
+
   // src/ui/menu/context.ts
   function showVideoPageUpMenu(e) {
     const info = findVideoPageUp(e);
@@ -5429,7 +5483,6 @@
     const label = info.up || "UID " + info.uid;
     e.preventDefault();
     e.stopPropagation();
-    closeCtxMenu();
     const items = [];
     const sel = selectedText();
     if (sel) {
@@ -5444,7 +5497,7 @@
       });
     }
     items.push({
-      icon: "user",
+      icon: "userMinus",
       label: `屏蔽 UP「${label}」`,
       act: () => {
         addToList(CONFIG.block.uids, info.uid);
@@ -5472,7 +5525,7 @@
     });
     if (info.bvid) {
       items.push({
-        icon: "hide",
+        icon: "video",
         label: `屏蔽此视频（${info.bvid}）`,
         act: () => {
           addToList(CONFIG.block.bvids, info.bvid);
@@ -5491,13 +5544,31 @@
       ctxMenuEl = null;
     }
   }
+  var hasSelection = false;
+  function onMenuSelectionChange() {
+    hasSelection = window.getSelection()?.type === "Range";
+  }
   function selectedText() {
-    const s = window.getSelection && window.getSelection();
-    const t = s && s.toString().trim() || "";
+    if (!hasSelection) return "";
+    const t = window.getSelection()?.toString().trim() || "";
     return t.length <= 30 ? t : "";
   }
   function shouldUseNativeContextMenu(shiftKey, inverted) {
     return shiftKey !== inverted;
+  }
+  function menuCardInfo(card) {
+    const cached2 = cachedCardInfo(card);
+    if (cached2 && card.localName === "bfb-review-card") return cached2;
+    if (cached2?.bvid && cached2.up) {
+      const href = card.querySelector('a[href*="/video/"]')?.getAttribute("href");
+      if (href?.match(/\/video\/(BV[0-9A-Za-z]+)/)?.[1] === cached2.bvid) return cached2;
+    }
+    return extractCardInfo(card, false);
+  }
+  function blockUid(card, info) {
+    if (info.uid) return info.uid;
+    const fresh = extractCardInfo(card, true);
+    return fresh.up === info.up && fresh.bvid === info.bvid ? fresh.uid : "";
   }
   function onContextMenu(e) {
     closeCtxMenu();
@@ -5522,7 +5593,7 @@
         }
         if (c.uname) {
           citems.push({
-            icon: "user",
+            icon: "userMinus",
             label: `屏蔽评论用户「${c.uname}」`,
             act: () => {
               addToList(CONFIG.comment.userNames, c.uname);
@@ -5534,7 +5605,6 @@
         if (citems.length) {
           e.preventDefault();
           e.stopPropagation();
-          closeCtxMenu();
           renderCtxMenu(e, citems);
           return;
         }
@@ -5542,11 +5612,10 @@
     }
     const card = findCard(e);
     if (!card) return showVideoPageUpMenu(e);
-    const info = extractCardInfo(card, true);
+    const info = menuCardInfo(card);
     if (!info.up && !info.bvid) return;
     e.preventDefault();
     e.stopPropagation();
-    closeCtxMenu();
     const items = [];
     const sel = selectedText();
     if (sel) {
@@ -5563,10 +5632,11 @@
     if (info.up) {
       const up = info.up;
       items.push({
-        icon: "user",
+        icon: "userMinus",
         label: `屏蔽 UP「${up}」`,
         act: () => {
-          const added = info.uid ? addToList(CONFIG.block.uids, info.uid) : addToList(CONFIG.block.upNames, up);
+          const uid = blockUid(card, info);
+          const added = uid ? addToList(CONFIG.block.uids, uid) : addToList(CONFIG.block.upNames, up);
           if (added) {
             rememberHomeReviewCard(card, info);
             sendHomeBlockFeedback(card, info.bvid);
@@ -5600,7 +5670,7 @@
     if (info.bvid) {
       const bvid = info.bvid;
       items.push({
-        icon: "hide",
+        icon: "video",
         label: `屏蔽此视频（${bvid}）`,
         act: () => {
           if (addToList(CONFIG.block.bvids, bvid)) {
@@ -5613,7 +5683,7 @@
       });
     }
     items.push({
-      icon: "eye",
+      icon: "hide",
       label: "临时隐藏这张卡片",
       act: () => {
         card.setAttribute(PROCESSED, "1");
@@ -5628,10 +5698,8 @@
     menu.id = "bfb-ctxmenu";
     menu.setAttribute("role", "menu");
     menu.setAttribute("aria-label", "屏蔽操作");
-    const priority = (it) => it.icon === "base" ? 2 : it.icon === "black" ? 1 : 0;
-    items.sort((a, b) => priority(a) - priority(b));
     const rows = items.map((it, index2) => {
-      if (index2 && priority(it)) {
+      if (index2 && it.icon === "base") {
         const line = document.createElement("div");
         line.className = "ctx-divider";
         menu.appendChild(line);
@@ -5639,7 +5707,8 @@
       const row = document.createElement("button");
       row.type = "button";
       row.setAttribute("role", "menuitem");
-      row.className = "bfb-ctx-item" + (it.icon === "black" ? " danger" : "");
+      row.className = "bfb-ctx-item";
+      row.dataset.icon = it.icon;
       row.innerHTML = icon(it.icon);
       const label = document.createElement("span");
       label.textContent = it.label;
@@ -5651,43 +5720,35 @@
       menu.appendChild(row);
       return row;
     });
-    menu.onkeydown = (e2) => {
-      e2.stopPropagation();
-      if (e2.key === "Tab") {
-        closeCtxMenu();
-        return;
-      }
-      const direction = e2.key === "ArrowDown" ? 1 : e2.key === "ArrowUp" ? -1 : 0;
-      if (direction) {
-        e2.preventDefault();
-        const index2 = rows.indexOf(document.activeElement);
-        rows[(index2 + direction + rows.length) % rows.length].focus();
-      }
-    };
-    document.body.appendChild(menu);
-    menu.style.left = Math.max(8, Math.min(e.clientX, window.innerWidth - menu.offsetWidth - 8)) + "px";
-    menu.style.top = Math.max(8, Math.min(e.clientY, window.innerHeight - menu.offsetHeight - 8)) + "px";
+    menu.onkeydown = (e2) => e2.stopPropagation();
+    menu.style.setProperty("--x", e.clientX + "px");
+    menu.style.setProperty("--y", e.clientY + "px");
+    getOverlayRoot().appendChild(menu);
     ctxMenuEl = menu;
-    rows[0]?.focus({ preventScroll: true });
+    if (e.button !== 2 || "pointerType" in e && !e.pointerType) rows[0]?.focus({ preventScroll: true });
+  }
+  function onMenuKeyDown(e) {
+    const menu = ctxMenuEl;
+    if (!menu) return;
+    if (e.key === "Escape" || e.key === "Tab") {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+      closeCtxMenu();
+      return;
+    }
+    const direction = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+    if (!direction) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const rows = Array.from(menu.querySelectorAll("button"));
+    const index2 = rows.indexOf(getOverlayRoot().activeElement);
+    const next = index2 < 0 ? direction === 1 ? 0 : rows.length - 1 : (index2 + direction + rows.length) % rows.length;
+    rows[next]?.focus();
   }
 
   // src/ui/menu/hover.ts
-  var overlayHost = null;
-  var overlayRoot = null;
-  function getOverlayRoot() {
-    if (overlayRoot) return overlayRoot;
-    const host = document.createElement("div");
-    host.id = "bfb-overlay-host";
-    host.style.cssText = "position:fixed;inset:0;z-index:100002;pointer-events:none;contain:layout style";
-    const root = host.attachShadow({ mode: "open" });
-    const st = document.createElement("style");
-    st.textContent = ".blk{position:fixed;pointer-events:auto;background:rgba(251,114,153,.95);color:#fff;border-radius:8px;padding:4px 10px;font-size:12px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.28);font-family:system-ui,Arial;user-select:none;display:none}.blk:hover{background:#fb7299}.hidev{position:fixed;pointer-events:auto;background:rgba(45,45,52,.92);color:#fff;border-radius:8px;padding:4px 10px;font-size:12px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.28);font-family:system-ui,Arial;user-select:none;display:none}.hidev:hover{background:#2d2d34}";
-    root.appendChild(st);
-    (document.documentElement || document.body).appendChild(host);
-    overlayHost = host;
-    overlayRoot = root;
-    return root;
-  }
   var hoverBtns = null;
   var hoverCard = null;
   function hoverInfo(card) {
@@ -5828,7 +5889,7 @@
     #bfb-badge.warn{background:#e67e22}
 
     /* 只在脚本表面定义颜色，不影响站点原有主题。 */
-    :is(#bfb-panel,#bfb-ctxmenu,#bfb-toasts,.bfb-modal-back){
+    :is(#bfb-panel,#bfb-overlay-host,#bfb-toasts,.bfb-modal-back){
       --bg:#eef1f6;--paper:#fff;--input:#f9fbfe;--soft:#eef1f6;--hover:#e3e8f1;--line:#dce1e9;--edge:#c2cad8;
       --blue:#195cb2;--teal:#067268;--violet:#7340b6;--amber:#995308;
       --ink:#222634;--sub:#626979;--muted:#737988;--brand:#cf3566;--accent:#dc3a70;--on:#fff;--tint:#ffedf3;
@@ -5838,7 +5899,7 @@
       font-variant-numeric:tabular-nums;text-align:left;letter-spacing:normal
     }
     @media(prefers-color-scheme:dark){
-      :is(#bfb-panel,#bfb-ctxmenu,#bfb-toasts,.bfb-modal-back){
+      :is(#bfb-panel,#bfb-overlay-host,#bfb-toasts,.bfb-modal-back){
         --bg:#101219;--paper:#1e222d;--input:#141822;--soft:#313746;--hover:#40485a;--line:#343b4b;--edge:#505a70;
         --blue:#8bc2ff;--teal:#66decb;--violet:#caabff;--amber:#ffc477;
         --ink:#eff1f7;--sub:#b5baca;--muted:#a2a9b9;--brand:#ff93b7;--accent:#ff88ad;--on:#351221;--tint:#422938;
@@ -5846,16 +5907,16 @@
         --track:#505664;color-scheme:dark
       }
     }
-    :is(#bfb-panel,#bfb-ctxmenu,#bfb-toasts,.bfb-modal-back) *{box-sizing:border-box;font-family:inherit;letter-spacing:normal}
-    :is(#bfb-panel,#bfb-ctxmenu,#bfb-toasts) :is(button,input,textarea,select),.bfb-modal-back :is(button,input){margin:0;font-size:inherit;color:inherit;line-height:1.45}
-    :is(#bfb-panel,#bfb-ctxmenu,#bfb-toasts) button,.bfb-modal-back button{
+    :is(#bfb-panel,#bfb-toasts,.bfb-modal-back) *{box-sizing:border-box;font-family:inherit;letter-spacing:normal}
+    :is(#bfb-panel,#bfb-toasts) :is(button,input,textarea,select),.bfb-modal-back :is(button,input){margin:0;font-size:inherit;color:inherit;line-height:1.45}
+    :is(#bfb-panel,#bfb-toasts) button,.bfb-modal-back button{
       appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:0;
       border:1px solid transparent;background:none;color:var(--ink);border-radius:8px;
       font-size:13px;font-weight:500;cursor:pointer;padding:7px 12px;transition:background .14s,color .14s,border-color .14s
     }
-    :is(#bfb-panel,#bfb-ctxmenu,#bfb-toasts,.bfb-modal-back) button:disabled{opacity:.52;cursor:default}
-    :is(#bfb-panel,#bfb-ctxmenu,#bfb-toasts,.bfb-modal-back) :is(button,a,summary,input):focus-visible{outline:2px solid var(--brand);outline-offset:2px}
-    :is(#bfb-panel,#bfb-ctxmenu,#bfb-toasts,.bfb-modal-back) .bfb-icon{flex:none;display:block;vertical-align:middle;pointer-events:none;stroke:currentColor;fill:none}
+    :is(#bfb-panel,#bfb-toasts,.bfb-modal-back) button:disabled{opacity:.52;cursor:default}
+    :is(#bfb-panel,#bfb-toasts,.bfb-modal-back) :is(button,a,summary,input):focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+    :is(#bfb-panel,#bfb-toasts,.bfb-modal-back) .bfb-icon{flex:none;display:block;vertical-align:middle;pointer-events:none;stroke:currentColor;fill:none}
     #bfb-panel [hidden]{display:none!important}
     #bfb-panel :is(p,h2,h3,h4,fieldset){margin:0;padding:0;color:inherit;line-height:1.5}
     #bfb-panel fieldset{border:0;min-inline-size:0}
@@ -6066,14 +6127,6 @@
     #bfb-panel .rh-items .log-tx{color:var(--ink)}
     #bfb-panel #bfb-wd-devices{margin-top:12px}
     #bfb-panel .bfb-webdav-fields label{min-width:0}
-    #bfb-ctxmenu{position:fixed;z-index:100002;width:272px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);
-      border-radius:13px;background:var(--paper);border:1px solid var(--line);box-shadow:0 12px 40px #0003;padding:6px;overflow:auto;overscroll-behavior:contain}
-    #bfb-ctxmenu .bfb-ctx-item{text-align:left;display:flex;width:100%;justify-content:flex-start;gap:10px;white-space:normal;
-      padding:9px 11px;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
-    #bfb-ctxmenu .bfb-ctx-item:hover,#bfb-ctxmenu .bfb-ctx-item:focus-visible{color:var(--brand);background:var(--tint);outline:none}
-    #bfb-ctxmenu .bfb-ctx-item.danger{color:var(--danger)}
-    #bfb-ctxmenu .bfb-ctx-item.danger:hover{background:var(--danger-bg)}
-    #bfb-ctxmenu .ctx-divider{margin:5px 8px;height:1px;background:var(--line)}
     #bfb-toasts{position:fixed;right:18px;bottom:70px;z-index:100001;display:flex;flex-direction:column;gap:8px;max-width:calc(100vw - 36px);pointer-events:none}
     #bfb-toasts .bfb-toast{pointer-events:auto;display:flex;align-items:center;gap:12px;max-width:350px;cursor:pointer;padding:12px 15px;line-height:1.55;font-size:13px;
       background:var(--paper);color:var(--ink);box-shadow:0 6px 28px rgba(10,14,25,.18);border-radius:11px;border:1px solid var(--line);border-left:4px solid var(--accent)}
@@ -9204,7 +9257,7 @@ ${r.line}`, {
     for (const ev of ["keydown", "keypress", "keyup", "input"]) p.addEventListener(ev, (e) => e.stopPropagation());
     document.addEventListener("keydown", (e) => {
       if (!p.classList.contains("open") || document.querySelector(".bfb-modal-back") || e.isComposing) return;
-      if (e.key === "Escape" && !document.getElementById("bfb-ctxmenu")) {
+      if (e.key === "Escape" && !e.defaultPrevented) {
         e.stopPropagation();
         if (!finder.hidden) {
           e.preventDefault();
@@ -9306,25 +9359,21 @@ ${r.line}`, {
         toast("⚠ 配置存档损坏，设置已回到默认值。原内容已备份（详见控制台），请勿急着重设规则", "error");
       }
       updateBadge();
+      if (CONFIG.enabled && CONFIG.rightClickBlock) getOverlayRoot();
       applyHotSearchStyle();
       harvestShadowRoots(document);
       scanAll();
       scanComments();
       refreshSubscriptions(false);
       document.addEventListener("contextmenu", safe("onContextMenu", onContextMenu), true);
+      document.addEventListener("selectionchange", safe("onMenuSelectionChange", onMenuSelectionChange));
       document.addEventListener("mouseover", safe("onCardHover", onCardHover), true);
       document.addEventListener("scroll", safe("hideHoverBtn", hideHoverBtn), true);
       document.addEventListener("click", safe("closeCtxMenu", closeCtxMenu), true);
       document.addEventListener("scroll", safe("closeCtxMenu", (e) => {
         if (!(e.target instanceof Element && e.target.closest("#bfb-ctxmenu"))) closeCtxMenu();
       }), true);
-      document.addEventListener(
-        "keydown",
-        safe("closeCtxMenu", (e) => {
-          if (e.key === "Escape") closeCtxMenu();
-        }),
-        true
-      );
+      document.addEventListener("keydown", safe("onMenuKeyDown", onMenuKeyDown), true);
       setTimeout(() => {
         markHealthReady();
         updateBadge();
