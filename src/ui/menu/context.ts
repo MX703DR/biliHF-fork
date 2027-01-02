@@ -12,7 +12,7 @@ import { rememberHomeReviewCard } from '../../home-review';
 import { addToList } from '../../rules';
 import { toast } from '../toast';
 import { refreshPanelIfOpen, openPanel } from '../hooks';
-import { findCard, findCommentHost, findVideoPageUp } from './locate';
+import { findCard, findCommentHost, findVideoPageUp, onForeignControl } from './locate';
 import { confirmBlacklist } from './shared';
 
 // 播放页 UP 的右键菜单。与卡片菜单的差别：没有「隐藏这一张」（你正在看它，没有卡可隐），
@@ -109,7 +109,7 @@ export function onContextMenu(e: MouseEvent): void {
   closeCtxMenu();
   // 原生菜单分支不定位页面元素，也不调用 preventDefault / stopPropagation。
   if (shouldUseNativeContextMenu(e.shiftKey, CONFIG.invertShiftRightClick)) return;
-  if (!CONFIG.enabled || !CONFIG.rightClickBlock) return;
+  if (!CONFIG.enabled || !CONFIG.rightClickBlock || onForeignControl(e)) return;
 
   // 评论区右键（优先于视频卡）：在评论上右键 → 屏蔽该评论用户 / 选中文本加评论关键词
   if (CONFIG.comment.enabled) {

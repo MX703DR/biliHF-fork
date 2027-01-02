@@ -63,7 +63,7 @@ describe('healthReport 不误报', () => {
     health.cardsSeen = 28;
     expect(healthReport()).toEqual([]);
     expect(healthNotes()).toHaveLength(1);
-    expect(healthNotes()[0]).toContain('尚未发生推荐流接口请求');
+    expect(healthNotes()[0]).toContain('尚未捕获推荐流接口请求');
   });
 
   it('发生了形似推荐流的请求却一个都没命中 → 报警（路径变更）', () => {

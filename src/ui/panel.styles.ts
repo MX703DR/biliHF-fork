@@ -1,20 +1,10 @@
+import { homeReviewLayout, reviewStyle } from './review.styles';
+
 // 设置面板样式：作为 import 的副作用注入（与 v0.0.5 一致——启动即注入，不等面板打开）。
   GM_addStyle(`
     .bfb-gutter-fix > *{margin-right:0 !important}
-    /* 首页按断点用 nth-child 隐藏头部尾卡。审查时让完整视频序列参与原网格排版。 */
-    :where(.recommended-container_floor-aside > .container:has(.bfb-review)) > .feed-card:where(:has(.bili-video-card):not([data-bfb-replaced])){display:block!important}
-    .bfb-review{outline:2px solid #fb7299 !important;outline-offset:-2px;border-radius:8px;position:relative !important}
-    .bfb-review-slot{display:block!important;min-width:0}
-    .bfb-review-slot>.bfb-review{display:block!important;visibility:visible!important;opacity:1!important}
-    :is(#app,#i_cecream,body) [data-bfb-replaced]{display:none!important}
-    .bfb-data-card .bfb-cover{position:relative;aspect-ratio:16/9;background:#30323a;border-radius:6px;overflow:hidden}
-    .bfb-data-card .bfb-cover img{width:100%;height:100%;object-fit:cover}
-    .bfb-data-card .bfb-cover span{position:absolute;bottom:6px;right:6px;color:#fff;background:#0009;font:500 13px/1.45 system-ui;padding:0 4px;border-radius:4px}
-    .bfb-data-card strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:15px;line-height:1.45;margin:10px 4px 5px}
-    .bfb-data-card>a:last-of-type{display:block;margin:0 4px 6px;font-size:13px;color:var(--text3,#888)}
-    .bfb-tag{position:absolute;top:6px;left:6px;z-index:9;display:flex;align-items:center;gap:6px;max-width:calc(100% - 12px);box-sizing:border-box;background:#862044;color:#fff;border:1px solid #ff94b4;border-radius:7px;padding:3px 5px 3px 8px;font:600 12px/1.5 system-ui,sans-serif;box-shadow:0 2px 8px #0004}
-    .bfb-tag .rs{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .bfb-tag button{border:none;border-radius:4px;background:#fff;color:#146041;font-size:12px;padding:2px 6px;cursor:pointer;white-space:nowrap}
+    ${homeReviewLayout}
+    ${reviewStyle}
     #bfb-badge{position:fixed;right:18px;bottom:18px;z-index:99999;background:#fb7299;color:#fff;border-radius:24px;padding:8px 14px;font-size:13px;cursor:grab;box-shadow:0 4px 14px rgba(0,0,0,.2);font-family:system-ui,Arial;user-select:none;touch-action:none}
     #bfb-badge.dragging{cursor:grabbing;transition:none}
     #bfb-badge.locked{left:auto!important;top:auto!important;right:18px!important;bottom:18px!important;width:max-content;max-width:calc(100vw - 36px);box-sizing:border-box;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;touch-action:manipulation}

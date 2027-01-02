@@ -21,7 +21,7 @@ export function setShadowRootHandler(fn: RootHandler): void {
 
 /** 收录一个 shadow root。所有采集路径（attachShadow 钩子 / 观察器 / 全量采集）的唯一入口。 */
 export function addShadowRoot(root: ShadowRoot | null | undefined): void {
-  if (!root || shadowRoots.has(root)) return;
+  if (!root || shadowRoots.has(root) || root.host?.localName === 'bfb-review-card') return;
   shadowRoots.add(root);
   if (root.host && isCommentTag(root.host.tagName)) commentRoots.add(root);
   onRoot(root);

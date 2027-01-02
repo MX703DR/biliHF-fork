@@ -13,9 +13,14 @@ import type { PanelSection } from '../ctx';
 function homeTools(): string {
   if (!isBilibiliHome()) return '';
   const tools = [];
-  if (typeof unsafeWindow !== 'undefined' && 'bilibiliEvolved' in unsafeWindow) tools.push('Bilibili Evolved');
-  if (document.querySelector('style#defHome')) tools.push('哔哩哔哩屏蔽增强器');
-  return tools.length ? '同时检测到 ' + tools.join('、') + '。审查仅恢复本脚本命中的视频。' : '';
+  if ((typeof unsafeWindow !== 'undefined' && 'bilibiliEvolved' in unsafeWindow) ||
+      document.body?.matches('.remove-promotions-hide-container,.hideHomeCarousel-switch-full,.simplifyHome-switch-carousel')) {
+    tools.push('Bilibili Evolved');
+  }
+  if (document.querySelector('style#defHome,.gz_shielding_button,.gz_def_shielding_button')) tools.push('哔哩哔哩屏蔽增强器');
+  if (document.querySelector('#sponsorblock-document-script,#sponsorBlockPopupContainer,#sbCategoryColorStyle,.sbSegmentOverlay,.sbChatNotice,.sponsorBlockCategoryPill')) tools.push('空降助手');
+  if (document.querySelector('style.stylus,style[id^="stylus-"]')) tools.push('Stylus');
+  return tools.length ? '页面标记 · ' + tools.join('、') + '。仅对本脚本命中且无法显示的卡片做隔离恢复。' : '';
 }
 
 export const healthSection: PanelSection = {

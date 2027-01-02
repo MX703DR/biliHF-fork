@@ -133,7 +133,7 @@ export function likesDataWarning(hasLikeRule: boolean): string | null {
 export function healthNotes(): string[] {
   const n: string[] = [];
   if (health.feedMatched === 0 && health.feedLike === 0) {
-    n.push('本页尚未发生推荐流接口请求。首屏可以直接使用页面数据，滚动加载后可再次检查。');
+    n.push('本脚本尚未捕获推荐流接口请求。首屏可以直接使用页面数据，滚动加载后可再次检查。');
   }
   return n;
 }

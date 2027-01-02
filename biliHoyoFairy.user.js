@@ -3,7 +3,7 @@
 // @name:zh-CN   biliHF-fork
 // @name:en      biliHF-fork
 // @namespace    https://github.com/MX703DR/biliHF-fork
-// @version      1.4.0
+// @version      1.5.0
 // @description  B站(bilibili/哔哩哔哩)推荐流净化与屏蔽脚本：屏蔽黑流量、引战视频、商业广告与不想看的 UP 主。支持按 标签/UP主/UID/关键词(可正则)/分区/时长/播放量/BV 精准过滤；覆盖首页/热门/排行榜/搜索/播放页/动态/评论区；白名单优先防误伤；右键一键屏蔽/拉黑(同步账号黑名单)；内置预置关键词库与规则订阅。
 // @description:en  Clean up & block the bilibili recommendation feed: hide clickbait, flame-bait, ads and unwanted UP owners. Filter by tag/UP/UID/keyword(regex)/category/duration/views/BV across home, popular, ranking, search, video, dynamic pages and comments; whitelist priority; one-click block synced to the account blacklist; preset keyword library and rule subscriptions.
 // @author       gendu-amd
@@ -34,7 +34,7 @@
 "use strict";
 (() => {
   // src/meta.js
-  var version = "1.4.0";
+  var version = "1.5.0";
   var scriptName = "biliHF-fork";
   var updateURL = "https://raw.githubusercontent.com/MX703DR/biliHF-fork/main/biliHoyoFairy.user.js";
 
@@ -332,7 +332,7 @@
   function healthNotes() {
     const n = [];
     if (health.feedMatched === 0 && health.feedLike === 0) {
-      n.push("本页尚未发生推荐流接口请求。首屏可以直接使用页面数据，滚动加载后可再次检查。");
+      n.push("本脚本尚未捕获推荐流接口请求。首屏可以直接使用页面数据，滚动加载后可再次检查。");
     }
     return n;
   }
@@ -927,6 +927,10 @@
     return card._bfbInfo || null;
   }
   function extractCardInfo(card, deepUid = true) {
+    if (card.localName === "bfb-review-card") {
+      const saved = cachedCardInfo(card);
+      if (saved) return saved;
+    }
     const isDynamic = card.matches(DYNAMIC_CARD_SELECTOR);
     if (isDynamic) {
       try {
@@ -2392,7 +2396,7 @@
     for (const r of shadowRoots) fn(r);
   }
   function addShadowRoot(root) {
-    if (!root || shadowRoots.has(root)) return;
+    if (!root || shadowRoots.has(root) || root.host?.localName === "bfb-review-card") return;
     shadowRoots.add(root);
     if (root.host && isCommentTag(root.host.tagName)) commentRoots.add(root);
     onRoot(root);
@@ -3327,9 +3331,41 @@
     });
   }
 
+  // src/ui/review.styles.ts
+  var grid = ":where(body:has(>#bfb-badge:not(.off))) :is(.recommended-container_floor-aside,.recommended-container_overseas)>.container";
+  var hidden = ':is(:empty,[hidden],[style*="display: none"],[style*="display:none"],:not([data-bfb-api]):is([style*="visibility: hidden"],[style*="visibility:hidden"]))';
+  var homeReviewLayout = `
+  /* 放宽原站头部的数量上限，保留其它工具的内联隐藏和 !important。 */
+  ${grid}:has(.bfb-review,bfb-review-card)>.feed-card:has(.bili-video-card):not([hidden],[data-bfb-replaced]){display:block}
+  :is(#app,#i_cecream,body) [data-bfb-replaced]{display:none!important}
+  /* 其它脚本只移除或隐藏了唯一的内层时，自动收起空外壳。节点复用后自动失效。 */
+  ${grid}>:is(.feed-card,.bili-feed-card):empty,
+  ${grid}>:is(.feed-card,.bili-feed-card):has(>:is(.bili-video-card,.bili-feed-card):only-child${hidden}),
+  ${grid}>.feed-card:has(>.bili-feed-card:only-child>.bili-video-card:only-child${hidden}){display:none!important}
+`;
+  var reviewStyle = `
+    .bfb-review{outline:2px solid #fb7299 !important;outline-offset:-2px;border-radius:8px;position:relative !important}
+    .bfb-tag{position:absolute;top:6px;left:6px;z-index:9;display:flex;align-items:center;gap:6px;max-width:calc(100% - 12px);box-sizing:border-box;background:#862044;color:#fff;border:1px solid #ff94b4;border-radius:7px;padding:3px 5px 3px 8px;font:600 12px/1.5 system-ui,sans-serif;box-shadow:0 2px 8px #0004}
+    .bfb-tag .rs{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .bfb-tag button{border:none;border-radius:4px;background:#fff;color:#146041;font-size:12px;padding:2px 6px;cursor:pointer;white-space:nowrap}
+`;
+  var isolatedReviewStyle = `
+  :host{display:block;min-width:0}
+  article{display:block;color:var(--text1,inherit);font-family:system-ui,sans-serif}
+  a{display:block;text-decoration:none;color:inherit}
+  a:hover{color:var(--brand_blue,#00aeec)}
+  .bfb-cover{aspect-ratio:16/9;position:relative;background:var(--graph_bg_regular,#80808026);border-radius:8px;overflow:hidden}
+  img{width:100%;height:100%;object-fit:cover}
+  .bfb-cover span{position:absolute;bottom:6px;right:6px;color:#fff;background:#0009;font:500 13px/1.45 system-ui;padding:0 4px;border-radius:4px}
+  strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;font-size:15px;font-weight:500;line-height:1.45;min-height:2.9em;margin:10px 6px 5px}
+  article>a:last-of-type{margin:0 6px;padding-bottom:6px;font-size:13px;color:var(--text3,#888);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  ${reviewStyle}
+`;
+
   // src/home-review.ts
   var entries2 = /* @__PURE__ */ new Map();
-  var templates = /* @__PURE__ */ new Map();
+  var captured = /* @__PURE__ */ new WeakMap();
+  var marked = /* @__PURE__ */ new WeakMap();
   var restoredCards = /* @__PURE__ */ new WeakSet();
   var isRestoredHomeReviewCard = (card) => restoredCards.has(card);
   var cardId = (el) => el.querySelector('a[href*="/video/BV"]')?.getAttribute("href")?.match(/\/video\/(BV[0-9A-Za-z]+)(?=[/?#]|$)/)?.[1];
@@ -3349,22 +3385,18 @@
     for (const [bvid, entry] of entries2) {
       if (entry.grid.isConnected) continue;
       removeSnapshot(entry);
-      templates.delete(bvid);
       entries2.delete(bvid);
     }
   }
-  function rememberHomeReviewBatch(grid, { order, hits }) {
+  function rememberHomeReviewBatch(grid2, { order, hits }) {
     for (const { info, cover } of hits) {
       if (!validId(info.bvid)) continue;
       const old = entries2.get(info.bvid);
-      if (old && old.grid !== grid) {
-        removeSnapshot(old);
-        templates.delete(info.bvid);
-      }
-      const entry = old?.grid === grid ? old : { grid, info, order, index: -1, attempts: 0 };
+      if (old && old.grid !== grid2) removeSnapshot(old);
+      const entry = old?.grid === grid2 ? old : { grid: grid2, info, order, index: -1, attempts: 0 };
       entry.order = order;
       entry.info = info;
-      entry.cover = cover;
+      if (cover) entry.cover = cover;
       entries2.set(info.bvid, entry);
     }
     dirty = true;
@@ -3373,23 +3405,23 @@
   function rememberHomeReviewCard(card, info) {
     if (!validId(info.bvid) || !isBilibiliHome() || !(card instanceof HTMLElement) || !card.isConnected || restoredCards.has(card) || cardId(card) !== info.bvid) return;
     const cell = cellOf(card);
-    const grid = cell.parentElement;
-    if (!grid || isUnsafeHideTarget(cell)) return;
+    const grid2 = cell.parentElement;
+    if (!grid2 || isUnsafeHideTarget(cell)) return;
     const old = entries2.get(info.bvid);
-    if (old && old.grid !== grid) {
-      removeSnapshot(old);
-      templates.delete(info.bvid);
-    }
-    const entry = old?.grid === grid ? old : { info, grid, order: [], index: -1, attempts: 0 };
-    if (templates.has(info.bvid) && (!CONFIG.reviewMode || entry.native === card)) return;
+    if (old && old.grid !== grid2) removeSnapshot(old);
+    const entry = old?.grid === grid2 ? old : { info, grid: grid2, order: [], index: -1, attempts: 0 };
+    if (old === entry && captured.get(card) === info.bvid && (!CONFIG.reviewMode || entry.native === card)) return;
+    captured.set(card, info.bvid);
     if (CONFIG.reviewMode) entry.native = card;
     entry.info = { ...info };
-    if (!templates.has(info.bvid)) capMapSet(templates, info.bvid, card.cloneNode(true), 100);
+    const img = card.querySelector(".bili-video-card__cover img") ?? card.querySelector("picture img,img");
+    const url = img?.currentSrc || img?.src;
+    if (url && /^(?:https?:)?\/\/i\d+\.hdslb\.com\/bfs\//i.test(url)) entry.cover = url;
     if (!entry.order.length) {
-      entry.index = Array.prototype.indexOf.call(grid.children, cell);
+      entry.index = Array.prototype.indexOf.call(grid2.children, cell);
       const order = [];
       for (let i = Math.max(0, entry.index - 5); i <= entry.index + 5; i++) {
-        const id = grid.children[i] && cardId(grid.children[i]);
+        const id = grid2.children[i] && cardId(grid2.children[i]);
         if (id) order.push(id);
       }
       entry.order = order;
@@ -3404,9 +3436,8 @@
     for (let i = at - 1; i >= 0; i--) if (cells.has(order[i])) return { cell: cells.get(order[i]), after: true };
     return null;
   }
-  function dataCard({ info, cover, grid }) {
-    const card = document.createElement("div");
-    card.className = "bili-video-card bfb-data-card";
+  function dataCard({ info, cover, grid: grid2 }) {
+    const card = document.createElement("article");
     const link = document.createElement("a");
     link.href = "/video/" + info.bvid + "/";
     link.target = "_blank";
@@ -3417,7 +3448,7 @@
       const image = document.createElement("img");
       image.loading = "lazy";
       image.alt = "";
-      const sample = grid.querySelector(".bili-video-card picture img")?.currentSrc;
+      const sample = grid2.querySelector(".bili-video-card picture img")?.currentSrc;
       const suffix = sample?.match(/@\d+w_\d+h_1c_!web-home-[\w-]+\.(?:avif|webp)$/)?.[0];
       const url = cover.replace(/^(?:http:)?\/\//, "https://");
       image.src = suffix && /\.(?:jpg|png|webp)$/i.test(url) ? url + suffix : url;
@@ -3445,93 +3476,138 @@
     return card;
   }
   function restore(entry, reason, mark) {
-    const slot = document.createElement("div");
+    const slot = document.createElement("bfb-review-card");
     slot.className = "bfb-review-slot";
-    const template = templates.get(entry.info.bvid);
-    const card = template ? template.cloneNode(true) : dataCard(entry);
-    card.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
-    card.removeAttribute("id");
-    card.removeAttribute(ATTR_API);
-    card.removeAttribute("hidden");
-    card.removeAttribute("aria-hidden");
-    for (const prop of ["display", "visibility", "opacity", "pointer-events"]) card.style.removeProperty(prop);
-    card.querySelectorAll(".bfb-tag").forEach((el) => el.remove());
-    card.setAttribute(PROCESSED, "1");
-    card.setAttribute(ATTR_BLOCKED, "1");
-    restoredCards.add(card);
-    cacheCardInfo(card, entry.info);
+    slot.setAttribute(ATTR_BLOCKED, "1");
+    restoredCards.add(slot);
+    cacheCardInfo(slot, entry.info);
+    const root = slot.attachShadow({ mode: "open" });
+    const style = document.createElement("style");
+    style.textContent = isolatedReviewStyle;
+    const card = dataCard(entry);
     mark(card, reason, entry.info);
-    slot.append(card);
+    root.append(style, card);
     entry.attempts++;
     entry.restored = slot;
     return slot;
   }
-  function visible(card, grid) {
-    for (let el = card; el && el !== grid; el = el.parentElement) {
-      const css = getComputedStyle(el);
-      if (css.display === "none" || css.visibility === "hidden" || css.opacity === "0") return false;
+  function visible(el) {
+    if (!el?.isConnected) return false;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    if (typeof el.checkVisibility === "function") {
+      return el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+    }
+    for (let current2 = el; current2; current2 = current2.parentElement) {
+      const css = getComputedStyle(current2);
+      if (css.display === "none" || css.visibility === "hidden" || css.opacity === "0" || css.contentVisibility === "hidden") return false;
     }
     return true;
   }
-  function reconcile(grid, group, mark) {
+  var videoLink = 'a[href*="/video/BV"]';
+  var coverBox = ".bili-video-card__cover, .bfb-cover";
+  var titleText = ".bili-video-card__info--tit > a, .video-card-title, h3[title] > a, strong";
+  var reasonLabel = ":scope > .bfb-tag .rs";
+  var passButton = ":scope > .bfb-tag button";
+  function reviewCardVisible(card) {
+    if (!card || !visible(card)) return false;
+    const link = card.querySelector(videoLink);
+    const title = card.querySelector(titleText);
+    const cover = card.querySelector(coverBox);
+    const reason = card.querySelector(reasonLabel);
+    const pass = card.querySelector(passButton);
+    return visible(link) && getComputedStyle(link).pointerEvents !== "none" && (!cover || visible(cover)) && !!title?.textContent?.trim() && visible(title) && !!reason?.textContent && visible(reason) && visible(pass) && getComputedStyle(pass).pointerEvents !== "none";
+  }
+  function restoredCard(entry) {
+    return entry.restored?.shadowRoot?.querySelector("article") ?? void 0;
+  }
+  function reconcile(grid2, group, mark) {
     for (const entry of group) entry.replaced?.removeAttribute("data-bfb-replaced");
     const cards = /* @__PURE__ */ new Map();
     const cells = /* @__PURE__ */ new Map();
-    for (const card of grid.querySelectorAll(VIDEO_CARD_SELECTOR)) {
+    for (const card of grid2.querySelectorAll(VIDEO_CARD_SELECTOR)) {
       if (restoredCards.has(card) || card.closest(".recommended-swipe")) continue;
       const id = cardId(card);
       if (!id) continue;
       cards.set(id, card);
       const cell = cellOf(card);
-      if (cell instanceof HTMLElement && cell.parentElement === grid) cells.set(id, cell);
+      if (cell instanceof HTMLElement && cell.parentElement === grid2) cells.set(id, cell);
     }
-    const missing = [];
     for (const entry of group) {
       const id = entry.info.bvid;
       const card = entry.native = cards.get(id);
-      if (!card && entry.cell?.parentElement === grid && entry.cell.matches(".feed-card,.bili-feed-card") && !entry.cell.querySelector(VIDEO_CARD_SELECTOR) && !entry.cell.textContent?.trim()) cells.set(id, entry.cell);
+      if (!card && entry.cell?.parentElement === grid2 && entry.cell.matches(".feed-card,.bili-feed-card") && !entry.cell.querySelector(VIDEO_CARD_SELECTOR) && !entry.cell.textContent?.trim()) cells.set(id, entry.cell);
       entry.cell = cells.get(id);
-      if (entry.replaced && entry.replaced !== cells.get(id)) removeSnapshot(entry);
       if (entry.verdict?.version !== ruleVersion) {
         const verdict = dataVerdict(id, entry.info.title, entry.info.uid) || immediateVerdict(entry.info);
         entry.verdict = { version: ruleVersion, reason: verdict?.reason ?? null };
       }
       const reason = entry.verdict.reason;
-      if (!reason || card && visible(card, grid)) {
+      const previous = card && marked.get(card);
+      if (reason && card && (previous?.id !== id || previous.version !== ruleVersion)) {
+        mark(card, reason, entry.info);
+        marked.set(card, { id, version: ruleVersion });
+      }
+      const fallback = restoredCard(entry);
+      if (reason && fallback) mark(fallback, reason, entry.info);
+    }
+    const checks = group.map((entry) => {
+      const reason = entry.verdict?.reason;
+      const native = !!reason && reviewCardVisible(entry.native);
+      const restored = reason && !native && entry.restored?.parentElement === grid2 && visible(entry.restored) && reviewCardVisible(restoredCard(entry)) ? entry.restored : void 0;
+      return { entry, reason, native, restored };
+    });
+    const missing = [];
+    for (const { entry, reason, native, restored } of checks) {
+      const id = entry.info.bvid;
+      if (!reason || native) {
         removeSnapshot(entry);
         entry.attempts = 0;
-        if (reason && card) mark(card, reason, entry.info);
-      } else if (entry.restored?.firstElementChild?.isConnected) {
-        entry.replaced?.setAttribute("data-bfb-replaced", "");
-        mark(entry.restored.firstElementChild, reason, entry.info);
-        cells.set(id, entry.restored);
-      } else {
+        continue;
+      }
+      if (!restored) {
         removeSnapshot(entry);
         if (entry.attempts < 2) missing.push({ entry, reason });
+        continue;
       }
+      entry.replaced = entry.cell;
+      entry.replaced?.setAttribute("data-bfb-replaced", "");
+      cells.set(id, restored);
     }
     for (const { entry, reason } of missing) {
       const { info, order, index: index2 } = entry;
       const original = cells.get(info.bvid);
       const near = reviewNeighbor(order, info.bvid, cells);
-      const anchor = original || (near ? near.after ? near.cell.nextElementSibling : near.cell : grid.children[index2] || grid.querySelector(":scope > .load-more-anchor"));
-      if (original instanceof HTMLElement) {
+      const anchor = original || (near ? near.after ? near.cell.nextElementSibling : near.cell : grid2.children[index2] || grid2.querySelector(":scope > .load-more-anchor"));
+      if (original) {
         entry.replaced = original;
         original.setAttribute("data-bfb-replaced", "");
       }
       const restored = restore(entry, reason, mark);
-      grid.insertBefore(restored, anchor);
+      grid2.insertBefore(restored, anchor);
       cells.set(info.bvid, restored);
     }
-    watch?.observe(grid, { childList: true });
+    if (missing.length) invalidateReview();
+    watch?.observe(grid2, { childList: true });
+    const attrs = { attributes: true, attributeFilter: ["hidden", "style", "class"] };
     for (const entry of group) {
       if (!entry.verdict?.reason) continue;
-      if (entry.restored) watch?.observe(entry.restored, { childList: true });
+      if (entry.restored) watch?.observe(entry.restored, attrs);
       if (entry.cell && !entry.native) watch?.observe(entry.cell, { childList: true, subtree: true });
-      for (let el = entry.native; el && el !== grid; el = el.parentElement ?? void 0) {
-        watch?.observe(el, { childList: el !== entry.native, attributes: true, attributeFilter: ["hidden", "style", "class"] });
+      for (let el = entry.native; el && el !== grid2; el = el.parentElement ?? void 0) {
+        watch?.observe(el, { ...attrs, childList: true });
+      }
+      if (entry.native) {
+        for (const selector of [videoLink, coverBox, titleText, ".bili-video-card__info--tit", ":scope > .bfb-tag", reasonLabel, passButton]) {
+          const node = entry.native.querySelector(selector);
+          if (node) watch?.observe(node, { ...attrs, childList: true });
+        }
       }
     }
+  }
+  function invalidateReview() {
+    dirty = true;
+    if (activeMark) scheduleHomeReview(activeMark);
   }
   function scheduleHomeReview(mark) {
     if (!CONFIG.enabled || !CONFIG.reviewMode || !isBilibiliHome()) {
@@ -3556,29 +3632,34 @@
       reviewing = true;
       checkedVersion = ruleVersion;
       dirty = false;
-      watch ??= new MutationObserver(() => {
-        dirty = true;
-        if (activeMark) scheduleHomeReview(activeMark);
+      watch ??= new MutationObserver((records) => {
+        if (records.some((r) => r.target !== document.head || [...r.addedNodes, ...r.removedNodes].some((node) => node instanceof Element && node.matches('style,link[rel="stylesheet"]')))) invalidateReview();
       });
       watch.disconnect();
+      if (!entries2.size) return;
+      if (document.head) watch.observe(document.head, { childList: true });
+      if (document.body) watch.observe(document.body, { attributes: true, attributeFilter: ["class"] });
       const groups = /* @__PURE__ */ new Map();
       for (const entry of entries2.values()) {
         if (!groups.has(entry.grid)) groups.set(entry.grid, []);
         groups.get(entry.grid).push(entry);
       }
-      for (const [grid, group] of groups) reconcile(grid, group, mark);
+      for (const [grid2, group] of groups) reconcile(grid2, group, mark);
     });
   }
   function homeReviewSummary() {
     if (!CONFIG.enabled || !CONFIG.reviewMode || !isBilibiliHome()) return "";
-    let native = 0, restored = 0, missing = 0;
+    let native = 0, restored = 0, hidden2 = 0, missing = 0;
     for (const entry of entries2.values()) {
       if (!entry.grid.isConnected || !entry.verdict?.reason) continue;
-      if (entry.restored?.isConnected && visible(entry.restored, entry.grid)) restored++;
-      else if (entry.native?.isConnected && visible(entry.native, entry.grid)) native++;
+      if (entry.restored?.parentElement === entry.grid && visible(entry.restored) && reviewCardVisible(restoredCard(entry))) {
+        restored++;
+        if (entry.native?.isConnected) hidden2++;
+      } else if (reviewCardVisible(entry.native)) native++;
       else missing++;
     }
-    return `首页审查 · 原卡 ${native} · 原位补回 ${restored} · 未显示 ${missing}`;
+    const detail = restored ? `（原卡缺失 ${restored - hidden2}，内容不全或隐藏 ${hidden2}）` : "";
+    return `首页审查 · 原卡 ${native} · 原位补回 ${restored}${detail} · 未显示 ${missing}`;
   }
 
   // src/home-grid.ts
@@ -3732,8 +3813,8 @@
       if (instance.isUnmounted) return;
       const root = instance.subTree?.el;
       if (!(root instanceof HTMLElement)) return;
-      const grid = root.matches(".container") ? root : root.querySelector(":scope > .container");
-      if (grid?.isConnected) rememberHomeReviewBatch(grid, batch);
+      const grid2 = root.matches(".container") ? root : root.querySelector(":scope > .container");
+      if (grid2?.isConnected) rememberHomeReviewBatch(grid2, batch);
     });
     instance.render = function(...args) {
       const tree = original.apply(this, args);
@@ -5164,14 +5245,29 @@
   function elementOf(t) {
     return t instanceof Element ? t : null;
   }
+  var foreignControls = [
+    ".gz_shielding_button",
+    ".gz_def_shielding_button",
+    ".gz_shielding_comment_button",
+    ".gz_shielding_comment_after_button",
+    ".gz-shielding-comment-menu-entry",
+    ".sponsorBlockCategoryPill",
+    ".sponsorCategoryTooltip",
+    ".sbSegmentOverlay",
+    "#sponsorBlockPopupContainer"
+  ].join(",");
+  function onForeignControl(e) {
+    return e.defaultPrevented || !!elementOf(e.target)?.closest(foreignControls);
+  }
   function findCard(e) {
     const path = e.composedPath && e.composedPath() || [];
     for (const node of path) {
       const el = elementOf(node);
-      if (el && el.matches(VIDEO_CARD_SELECTOR)) return el;
+      if (el?.matches(foreignControls)) return null;
+      if (el && (el.localName === "bfb-review-card" || el.matches(VIDEO_CARD_SELECTOR))) return el;
     }
     const t = elementOf(e.target);
-    return t ? t.closest(VIDEO_CARD_SELECTOR) : null;
+    return t ? t.closest(VIDEO_CARD_SELECTOR + ",bfb-review-card") : null;
   }
   function findVideoPageUp(e) {
     if (pageType() !== "播放页") return null;
@@ -5406,7 +5502,7 @@
   function onContextMenu(e) {
     closeCtxMenu();
     if (shouldUseNativeContextMenu(e.shiftKey, CONFIG.invertShiftRightClick)) return;
-    if (!CONFIG.enabled || !CONFIG.rightClickBlock) return;
+    if (!CONFIG.enabled || !CONFIG.rightClickBlock || onForeignControl(e)) return;
     if (CONFIG.comment.enabled) {
       const cmtHost = findCommentHost(e);
       if (cmtHost) {
@@ -5721,20 +5817,8 @@
   // src/ui/panel.styles.ts
   GM_addStyle(`
     .bfb-gutter-fix > *{margin-right:0 !important}
-    /* 首页按断点用 nth-child 隐藏头部尾卡。审查时让完整视频序列参与原网格排版。 */
-    :where(.recommended-container_floor-aside > .container:has(.bfb-review)) > .feed-card:where(:has(.bili-video-card):not([data-bfb-replaced])){display:block!important}
-    .bfb-review{outline:2px solid #fb7299 !important;outline-offset:-2px;border-radius:8px;position:relative !important}
-    .bfb-review-slot{display:block!important;min-width:0}
-    .bfb-review-slot>.bfb-review{display:block!important;visibility:visible!important;opacity:1!important}
-    :is(#app,#i_cecream,body) [data-bfb-replaced]{display:none!important}
-    .bfb-data-card .bfb-cover{position:relative;aspect-ratio:16/9;background:#30323a;border-radius:6px;overflow:hidden}
-    .bfb-data-card .bfb-cover img{width:100%;height:100%;object-fit:cover}
-    .bfb-data-card .bfb-cover span{position:absolute;bottom:6px;right:6px;color:#fff;background:#0009;font:500 13px/1.45 system-ui;padding:0 4px;border-radius:4px}
-    .bfb-data-card strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:15px;line-height:1.45;margin:10px 4px 5px}
-    .bfb-data-card>a:last-of-type{display:block;margin:0 4px 6px;font-size:13px;color:var(--text3,#888)}
-    .bfb-tag{position:absolute;top:6px;left:6px;z-index:9;display:flex;align-items:center;gap:6px;max-width:calc(100% - 12px);box-sizing:border-box;background:#862044;color:#fff;border:1px solid #ff94b4;border-radius:7px;padding:3px 5px 3px 8px;font:600 12px/1.5 system-ui,sans-serif;box-shadow:0 2px 8px #0004}
-    .bfb-tag .rs{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .bfb-tag button{border:none;border-radius:4px;background:#fff;color:#146041;font-size:12px;padding:2px 6px;cursor:pointer;white-space:nowrap}
+    ${homeReviewLayout}
+    ${reviewStyle}
     #bfb-badge{position:fixed;right:18px;bottom:18px;z-index:99999;background:#fb7299;color:#fff;border-radius:24px;padding:8px 14px;font-size:13px;cursor:grab;box-shadow:0 4px 14px rgba(0,0,0,.2);font-family:system-ui,Arial;user-select:none;touch-action:none}
     #bfb-badge.dragging{cursor:grabbing;transition:none}
     #bfb-badge.locked{left:auto!important;top:auto!important;right:18px!important;bottom:18px!important;width:max-content;max-width:calc(100vw - 36px);box-sizing:border-box;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;touch-action:manipulation}
@@ -8353,9 +8437,13 @@ ${indent.slice(0, -4)}}`;
   function homeTools() {
     if (!isBilibiliHome()) return "";
     const tools = [];
-    if (typeof unsafeWindow !== "undefined" && "bilibiliEvolved" in unsafeWindow) tools.push("Bilibili Evolved");
-    if (document.querySelector("style#defHome")) tools.push("哔哩哔哩屏蔽增强器");
-    return tools.length ? "同时检测到 " + tools.join("、") + "。审查仅恢复本脚本命中的视频。" : "";
+    if (typeof unsafeWindow !== "undefined" && "bilibiliEvolved" in unsafeWindow || document.body?.matches(".remove-promotions-hide-container,.hideHomeCarousel-switch-full,.simplifyHome-switch-carousel")) {
+      tools.push("Bilibili Evolved");
+    }
+    if (document.querySelector("style#defHome,.gz_shielding_button,.gz_def_shielding_button")) tools.push("哔哩哔哩屏蔽增强器");
+    if (document.querySelector("#sponsorblock-document-script,#sponsorBlockPopupContainer,#sbCategoryColorStyle,.sbSegmentOverlay,.sbChatNotice,.sponsorBlockCategoryPill")) tools.push("空降助手");
+    if (document.querySelector('style.stylus,style[id^="stylus-"]')) tools.push("Stylus");
+    return tools.length ? "页面标记 · " + tools.join("、") + "。仅对本脚本命中且无法显示的卡片做隔离恢复。" : "";
   }
   var healthSection = {
     tab: "health",

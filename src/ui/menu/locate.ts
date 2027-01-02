@@ -10,17 +10,29 @@ export function elementOf(t: EventTarget | null): Element | null {
   return t instanceof Element ? t : null;
 }
 
+// 这些按钮/提示会被直接插到原站卡片内。让点击、右键和悬停留给创建它们的脚本。
+const foreignControls = [
+  '.gz_shielding_button', '.gz_def_shielding_button', '.gz_shielding_comment_button',
+  '.gz_shielding_comment_after_button', '.gz-shielding-comment-menu-entry',
+  '.sponsorBlockCategoryPill', '.sponsorCategoryTooltip', '.sbSegmentOverlay', '#sponsorBlockPopupContainer',
+].join(',');
+
+export function onForeignControl(e: MouseEvent): boolean {
+  return e.defaultPrevented || !!elementOf(e.target)?.closest(foreignControls);
+}
+
 // composedPath() 给出未重定向的完整路径（影子树内的真实节点 + 一路向上的祖先），
 // 对「卡在影子树里」和「卡在普通 DOM 里」一视同仁。
 export function findCard(e: MouseEvent): HTMLElement | null {
   const path: EventTarget[] = (e.composedPath && e.composedPath()) || [];
   for (const node of path) {
     const el = elementOf(node);
-    if (el && el.matches(VIDEO_CARD_SELECTOR)) return el as HTMLElement;
+    if (el?.matches(foreignControls)) return null;
+    if (el && (el.localName === 'bfb-review-card' || el.matches(VIDEO_CARD_SELECTOR))) return el as HTMLElement;
   }
   // composedPath 不可用时退回原来的写法（普通 DOM 上两者等价）。
   const t = elementOf(e.target);
-  return t ? t.closest<HTMLElement>(VIDEO_CARD_SELECTOR) : null;
+  return t ? t.closest<HTMLElement>(VIDEO_CARD_SELECTOR + ',bfb-review-card') : null;
 }
 // 播放页当前视频的 UP（不属于任何一张卡）。判据用「指向 space.bilibili.com 的链接」而非类名——
 // 类名改过好几轮，链接没变。范围收紧以免抢掉浏览器原生右键：只在播放页、排除顶栏头像与评论区

@@ -72,6 +72,10 @@ export function cachedCardInfo(card: Element): CardInfo | null {
 }
 
 export function extractCardInfo(card: Element, deepUid = true): CardInfo {
+  if (card.localName === 'bfb-review-card') {
+    const saved = cachedCardInfo(card);
+    if (saved) return saved;
+  }
   const isDynamic = card.matches(DYNAMIC_CARD_SELECTOR);
   if (isDynamic) {
     // 空间的 dynlist 是 Vue 2，作者名字可点击却未必是链接；转发/正文 @ 链接也不是发布者。

@@ -1,10 +1,10 @@
 import { cacheCardInfo, type CardInfo } from './cardinfo';
 import { CONFIG } from './config';
-import { ATTR_API, ATTR_BLOCKED, PROCESSED } from './constants';
+import { ATTR_BLOCKED } from './constants';
 import { ruleVersion } from './match/engine';
 import { dataVerdict, immediateVerdict } from './video-filter';
 import { cellOf, isBilibiliHome, isUnsafeHideTarget, VIDEO_CARD_SELECTOR } from './page';
-import { capMapSet } from './util';
+import { isolatedReviewStyle } from './ui/review.styles';
 
 export interface ReviewBatch {
   order: string[];
@@ -26,8 +26,9 @@ interface ReviewEntry {
 }
 
 const entries = new Map<string, ReviewEntry>();
-// 保留最近的原卡快照。长时间向下滚动时，较早的卡仍可用轻量数据恢复。
-const templates = new Map<string, HTMLElement>();
+// 缓存命中信息和缩略图地址，不持有被其它插件修改过的整棵 DOM。
+const captured = new WeakMap<HTMLElement, string>();
+const marked = new WeakMap<HTMLElement, { id: string; version: number }>();
 const restoredCards = new WeakSet<HTMLElement>();
 export const isRestoredHomeReviewCard = (card: HTMLElement): boolean => restoredCards.has(card);
 const cardId = (el: Element) => el.querySelector('a[href*="/video/BV"]')?.getAttribute('href')
@@ -50,7 +51,6 @@ export function pruneHomeReview(): void {
   for (const [bvid, entry] of entries) {
     if (entry.grid.isConnected) continue;
     removeSnapshot(entry);
-    templates.delete(bvid);
     entries.delete(bvid);
   }
 }
@@ -60,14 +60,11 @@ export function rememberHomeReviewBatch(grid: HTMLElement, { order, hits }: Revi
   for (const { info, cover } of hits) {
     if (!validId(info.bvid)) continue;
     const old = entries.get(info.bvid);
-    if (old && old.grid !== grid) {
-      removeSnapshot(old);
-      templates.delete(info.bvid);
-    }
+    if (old && old.grid !== grid) removeSnapshot(old);
     const entry = old?.grid === grid ? old : { grid, info, order, index: -1, attempts: 0 };
     entry.order = order;
     entry.info = info;
-    entry.cover = cover;
+    if (cover) entry.cover = cover;
     entries.set(info.bvid, entry);
   }
   dirty = true;
@@ -83,15 +80,15 @@ export function rememberHomeReviewCard(card: Element, info: CardInfo): void {
   const grid = cell.parentElement;
   if (!grid || isUnsafeHideTarget(cell)) return;
   const old = entries.get(info.bvid);
-  if (old && old.grid !== grid) {
-    removeSnapshot(old);
-    templates.delete(info.bvid);
-  }
+  if (old && old.grid !== grid) removeSnapshot(old);
   const entry: ReviewEntry = old?.grid === grid ? old : { info, grid, order: [], index: -1, attempts: 0 };
-  if (templates.has(info.bvid) && (!CONFIG.reviewMode || entry.native === card)) return;
+  if (old === entry && captured.get(card) === info.bvid && (!CONFIG.reviewMode || entry.native === card)) return;
+  captured.set(card, info.bvid);
   if (CONFIG.reviewMode) entry.native = card;
   entry.info = { ...info };
-  if (!templates.has(info.bvid)) capMapSet(templates, info.bvid, card.cloneNode(true) as HTMLElement, 100);
+  const img = card.querySelector<HTMLImageElement>('.bili-video-card__cover img') ?? card.querySelector<HTMLImageElement>('picture img,img');
+  const url = img?.currentSrc || img?.src;
+  if (url && /^(?:https?:)?\/\/i\d+\.hdslb\.com\/bfs\//i.test(url)) entry.cover = url;
   if (!entry.order.length) {
     entry.index = Array.prototype.indexOf.call(grid.children, cell);
     const order: string[] = [];
@@ -115,11 +112,9 @@ export function reviewNeighbor<T>(order: readonly string[], id: string, cells: M
   return null;
 }
 
-// 数据层命中、原站未成功挂载且从未产生过 DOM 时，按本次渲染数据还原最小视频卡。
-// 不复制相邻视频的交互和链接，不解析外部 HTML，不请求视频详情。
+// 只用本次推荐流中已有的元数据。不要复制原卡的类名、内联隐藏样式或其它插件挂载的节点。
 function dataCard({ info, cover, grid }: ReviewEntry): HTMLElement {
-  const card = document.createElement('div');
-  card.className = 'bili-video-card bfb-data-card';
+  const card = document.createElement('article');
   const link = document.createElement('a');
   link.href = '/video/' + info.bvid + '/';
   link.target = '_blank';
@@ -161,35 +156,58 @@ function dataCard({ info, cover, grid }: ReviewEntry): HTMLElement {
 
 type Mark = (card: HTMLElement, reason: string, info: CardInfo) => void;
 function restore(entry: ReviewEntry, reason: string, mark: Mark): HTMLElement {
-  // 独立网格格子避免再次命中按 .feed-card 删除节点的清理器。里面优先使用本站原卡。
-  const slot = document.createElement('div');
+  const slot = document.createElement('bfb-review-card');
   slot.className = 'bfb-review-slot';
-  const template = templates.get(entry.info.bvid);
-  const card = template ? template.cloneNode(true) as HTMLElement : dataCard(entry);
-  card.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
-  card.removeAttribute('id');
-  card.removeAttribute(ATTR_API);
-  card.removeAttribute('hidden');
-  card.removeAttribute('aria-hidden');
-  for (const prop of ['display', 'visibility', 'opacity', 'pointer-events']) card.style.removeProperty(prop);
-  card.querySelectorAll('.bfb-tag').forEach(el => el.remove());
-  card.setAttribute(PROCESSED, '1');
-  card.setAttribute(ATTR_BLOCKED, '1');
-  restoredCards.add(card);
-  cacheCardInfo(card, entry.info);
+  slot.setAttribute(ATTR_BLOCKED, '1');
+  restoredCards.add(slot);
+  cacheCardInfo(slot, entry.info);
+  const root = slot.attachShadow({ mode: 'open' });
+  const style = document.createElement('style');
+  style.textContent = isolatedReviewStyle;
+  const card = dataCard(entry);
   mark(card, reason, entry.info);
-  slot.append(card);
+  root.append(style, card);
   entry.attempts++;
   entry.restored = slot;
   return slot;
 }
 
-function visible(card: HTMLElement, grid: HTMLElement): boolean {
-  for (let el: HTMLElement | null = card; el && el !== grid; el = el.parentElement) {
-    const css = getComputedStyle(el);
-    if (css.display === 'none' || css.visibility === 'hidden' || css.opacity === '0') return false;
+// 元素在视口外不等于被隐藏。只检查盒子和样式，不用滚动、曝光或额外接口来判定。
+function visible(el: HTMLElement | null): el is HTMLElement {
+  if (!el?.isConnected) return false;
+  const rect = el.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return false;
+  if (typeof el.checkVisibility === 'function') {
+    return el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+  }
+  for (let current: HTMLElement | null = el; current; current = current.parentElement) {
+    const css = getComputedStyle(current);
+    if (css.display === 'none' || css.visibility === 'hidden' || css.opacity === '0' || css.contentVisibility === 'hidden') return false;
   }
   return true;
+}
+
+const videoLink = 'a[href*="/video/BV"]';
+const coverBox = '.bili-video-card__cover, .bfb-cover';
+const titleText = '.bili-video-card__info--tit > a, .video-card-title, h3[title] > a, strong';
+const reasonLabel = ':scope > .bfb-tag .rs';
+const passButton = ':scope > .bfb-tag button';
+
+// 与运行诊断共用同一判据。外壳占着一格，内部链接、标题或命中标记被清掉时仍然算失败。
+export function reviewCardVisible(card: HTMLElement | undefined): boolean {
+  if (!card || !visible(card)) return false;
+  const link = card.querySelector<HTMLElement>(videoLink);
+  const title = card.querySelector<HTMLElement>(titleText);
+  const cover = card.querySelector<HTMLElement>(coverBox);
+  const reason = card.querySelector<HTMLElement>(reasonLabel);
+  const pass = card.querySelector<HTMLElement>(passButton);
+  return visible(link) && getComputedStyle(link).pointerEvents !== 'none' && (!cover || visible(cover)) &&
+    !!title?.textContent?.trim() && visible(title) &&
+    !!reason?.textContent && visible(reason) && visible(pass) && getComputedStyle(pass).pointerEvents !== 'none';
+}
+
+function restoredCard(entry: ReviewEntry): HTMLElement | undefined {
+  return entry.restored?.shadowRoot?.querySelector('article') ?? undefined;
 }
 
 function reconcile(grid: HTMLElement, group: ReviewEntry[], mark: Mark): void {
@@ -204,33 +222,52 @@ function reconcile(grid: HTMLElement, group: ReviewEntry[], mark: Mark): void {
     const cell = cellOf(card);
     if (cell instanceof HTMLElement && cell.parentElement === grid) cells.set(id, cell);
   }
-  // 先读取可见性，再一次性插入。仅处理本脚本命中项，不恢复其它脚本单独过滤的内容。
-  const missing: { entry: ReviewEntry; reason: string }[] = [];
+  // 先挂标注，再合批读布局，最后统一写入。其它工具单独隐藏的内容不会进入 group。
   for (const entry of group) {
     const id = entry.info.bvid;
     const card = entry.native = cards.get(id);
-    // 只删内卡时外壳仍在。保留它作为锚点，不能再让空格占据一列，也不能遮住已复用的新视频。
+    // 只删内卡时外壳仍在。不能让它占着空格，也不能遮住 Vue 已复用的新视频。
     if (!card && entry.cell?.parentElement === grid && entry.cell.matches('.feed-card,.bili-feed-card') &&
         !entry.cell.querySelector(VIDEO_CARD_SELECTOR) && !entry.cell.textContent?.trim()) cells.set(id, entry.cell);
     entry.cell = cells.get(id);
-    if (entry.replaced && entry.replaced !== cells.get(id)) removeSnapshot(entry);
     if (entry.verdict?.version !== ruleVersion) {
       const verdict = dataVerdict(id, entry.info.title, entry.info.uid) || immediateVerdict(entry.info);
       entry.verdict = { version: ruleVersion, reason: verdict?.reason ?? null };
     }
     const reason = entry.verdict.reason;
-    if (!reason || (card && visible(card, grid))) {
+    // 其它脚本反复剥离标注时，不与它抢写原卡。每个版本只在同一原卡上尝试补标一次。
+    const previous = card && marked.get(card);
+    if (reason && card && (previous?.id !== id || previous.version !== ruleVersion)) {
+      mark(card, reason, entry.info);
+      marked.set(card, { id, version: ruleVersion });
+    }
+    const fallback = restoredCard(entry);
+    if (reason && fallback) mark(fallback, reason, entry.info);
+  }
+  const checks = group.map(entry => {
+    const reason = entry.verdict?.reason;
+    const native = !!reason && reviewCardVisible(entry.native);
+    const restored = reason && !native && entry.restored?.parentElement === grid &&
+      visible(entry.restored) && reviewCardVisible(restoredCard(entry)) ? entry.restored : undefined;
+    return { entry, reason, native, restored };
+  });
+  const missing: { entry: ReviewEntry; reason: string }[] = [];
+  for (const { entry, reason, native, restored } of checks) {
+    const id = entry.info.bvid;
+    if (!reason || native) {
       removeSnapshot(entry);
       entry.attempts = 0;
-      if (reason && card) mark(card, reason, entry.info);
-    } else if (entry.restored?.firstElementChild?.isConnected) {
-      entry.replaced?.setAttribute('data-bfb-replaced', '');
-      mark(entry.restored.firstElementChild as HTMLElement, reason, entry.info);
-      cells.set(id, entry.restored);
-    } else {
+      continue;
+    }
+    if (!restored) {
       removeSnapshot(entry);
       if (entry.attempts < 2) missing.push({ entry, reason });
+      continue;
     }
+    // 原生卡可能先删除再挂回。保留已显示的隔离卡，直到原生内容可以接管。
+    entry.replaced = entry.cell;
+    entry.replaced?.setAttribute('data-bfb-replaced', '');
+    cells.set(id, restored);
   }
   for (const { entry, reason } of missing) {
     const { info, order, index } = entry;
@@ -238,7 +275,7 @@ function reconcile(grid: HTMLElement, group: ReviewEntry[], mark: Mark): void {
     const near = reviewNeighbor(order, info.bvid, cells);
     const anchor = original || (near ? (near.after ? near.cell.nextElementSibling : near.cell) :
       grid.children[index] || grid.querySelector(':scope > .load-more-anchor'));
-    if (original instanceof HTMLElement) {
+    if (original) {
       entry.replaced = original;
       original.setAttribute('data-bfb-replaced', '');
     }
@@ -246,16 +283,30 @@ function reconcile(grid: HTMLElement, group: ReviewEntry[], mark: Mark): void {
     grid.insertBefore(restored, anchor);
     cells.set(info.bvid, restored);
   }
-  // 只看网格增删及命中卡的外层显隐。站点的角标、预览、播放器不触发整页重扫。
+  // 新建的隔离卡在下一帧验证一次。若外部反复删除，最多尝试两次，不陷入互删互补。
+  if (missing.length) invalidateReview();
   watch?.observe(grid, { childList: true });
+  const attrs = { attributes: true, attributeFilter: ['hidden', 'style', 'class'] };
   for (const entry of group) {
     if (!entry.verdict?.reason) continue;
-    if (entry.restored) watch?.observe(entry.restored, { childList: true });
+    if (entry.restored) watch?.observe(entry.restored, attrs);
     if (entry.cell && !entry.native) watch?.observe(entry.cell, { childList: true, subtree: true });
+    // 只监听命中卡和其祖先。不对整个页面的预览、播放进度或封面角标变化做重排。
     for (let el = entry.native; el && el !== grid; el = el.parentElement ?? undefined) {
-      watch?.observe(el, { childList: el !== entry.native, attributes: true, attributeFilter: ['hidden', 'style', 'class'] });
+      watch?.observe(el, { ...attrs, childList: true });
+    }
+    if (entry.native) {
+      for (const selector of [videoLink, coverBox, titleText, '.bili-video-card__info--tit', ':scope > .bfb-tag', reasonLabel, passButton]) {
+        const node = entry.native.querySelector(selector);
+        if (node) watch?.observe(node, { ...attrs, childList: true });
+      }
     }
   }
+}
+
+function invalidateReview(): void {
+  dirty = true;
+  if (activeMark) scheduleHomeReview(activeMark);
 }
 
 export function scheduleHomeReview(mark: Mark): void {
@@ -281,11 +332,16 @@ export function scheduleHomeReview(mark: Mark): void {
     reviewing = true;
     checkedVersion = ruleVersion;
     dirty = false;
-    watch ??= new MutationObserver(() => {
-      dirty = true;
-      if (activeMark) scheduleHomeReview(activeMark);
+    watch ??= new MutationObserver(records => {
+      // 忽略播放器等组件动态加载脚本和预取资源的变化。
+      if (records.some(r => r.target !== document.head || [...r.addedNodes, ...r.removedNodes].some(node =>
+        node instanceof Element && node.matches('style,link[rel="stylesheet"]')))) invalidateReview();
     });
     watch.disconnect();
+    if (!entries.size) return;
+    // 用户样式或净化插件可能晚于首页加载，也可能在运行中切换主题或清理规则。
+    if (document.head) watch.observe(document.head, { childList: true });
+    if (document.body) watch.observe(document.body, { attributes: true, attributeFilter: ['class'] });
     const groups = new Map<HTMLElement, ReviewEntry[]>();
     for (const entry of entries.values()) {
       if (!groups.has(entry.grid)) groups.set(entry.grid, []);
@@ -297,12 +353,15 @@ export function scheduleHomeReview(mark: Mark): void {
 
 export function homeReviewSummary(): string {
   if (!CONFIG.enabled || !CONFIG.reviewMode || !isBilibiliHome()) return '';
-  let native = 0, restored = 0, missing = 0;
+  let native = 0, restored = 0, hidden = 0, missing = 0;
   for (const entry of entries.values()) {
     if (!entry.grid.isConnected || !entry.verdict?.reason) continue;
-    if (entry.restored?.isConnected && visible(entry.restored, entry.grid)) restored++;
-    else if (entry.native?.isConnected && visible(entry.native, entry.grid)) native++;
+    if (entry.restored?.parentElement === entry.grid && visible(entry.restored) && reviewCardVisible(restoredCard(entry))) {
+      restored++;
+      if (entry.native?.isConnected) hidden++;
+    } else if (reviewCardVisible(entry.native)) native++;
     else missing++;
   }
-  return `首页审查 · 原卡 ${native} · 原位补回 ${restored} · 未显示 ${missing}`;
+  const detail = restored ? `（原卡缺失 ${restored - hidden}，内容不全或隐藏 ${hidden}）` : '';
+  return `首页审查 · 原卡 ${native} · 原位补回 ${restored}${detail} · 未显示 ${missing}`;
 }

@@ -4,9 +4,47 @@ import { ATTR_BLOCKED, PROCESSED } from '../src/constants';
 import * as cards from '../src/cardinfo';
 import * as filtering from '../src/video-filter';
 import { inspectChangedCard } from '../src/dom';
+import { reviewCardVisible } from '../src/home-review';
+import { addShadowRoot, shadowRoots } from '../src/shadow';
 
 const initialReview = CONFIG.reviewMode;
 afterEach(() => { CONFIG.reviewMode = initialReview; vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+describe('首页跨插件审查', () => {
+  it('不把本脚本的隔离卡注册成页面扫描目标', () => {
+    const root = { host: { localName: 'bfb-review-card' } } as ShadowRoot;
+    addShadowRoot(root);
+    expect(shadowRoots.has(root)).toBe(false);
+  });
+
+  it.each([
+    ['正常', true], ['没有内卡', false], ['链接宽度为零', false], ['封面隐藏', false],
+    ['标题被清空', false], ['原因被移除', false], ['按钮不可点击', false],
+  ] as const)('%s', (state, expected) => {
+    const box = {
+      isConnected: true, textContent: '测试',
+      getBoundingClientRect: () => ({ width: 380, height: 214 }),
+      checkVisibility: () => true,
+    };
+    const button = { ...box };
+    vi.stubGlobal('getComputedStyle', (el: unknown) => ({
+      pointerEvents: el === button && state === '按钮不可点击' ? 'none' : 'auto',
+    }));
+    const card = {
+      ...box,
+      querySelector(selector: string) {
+        if (state === '没有内卡') return null;
+        if (selector.includes('button')) return button;
+        if (selector.includes('href') && state === '链接宽度为零') return { ...box, getBoundingClientRect: () => ({ width: 0, height: 200 }) };
+        if (selector.includes('cover') && state === '封面隐藏') return { ...box, checkVisibility: () => false };
+        if (selector.includes('strong') && state === '标题被清空') return { ...box, textContent: '' };
+        if (selector.includes('.rs') && state === '原因被移除') return null;
+        return box;
+      },
+    };
+    expect(reviewCardVisible(card as unknown as HTMLElement)).toBe(expected);
+  });
+});
 
 describe('审查标签被原生重绘清除后修复', () => {
   it.each([
