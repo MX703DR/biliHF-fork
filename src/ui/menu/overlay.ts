@@ -8,27 +8,19 @@ const menuCSS = `
     transform:translateY(clamp(8px,var(--y),100vh - 100% - 8px));
     width:var(--width);max-width:calc(100% - 16px);max-height:calc(100% - 16px);
     padding:6px;overflow:auto;overscroll-behavior:contain;user-select:none;
-    color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:13px;box-shadow:0 10px 32px #0003;
+    color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 20px #0002;
   }
   .bfb-ctx-item {
-    --tone:var(--blue);
     appearance:none;display:flex;align-items:center;box-sizing:border-box;gap:10px;cursor:pointer;
-    width:100%;min-width:0;margin:0;padding:7px 10px;border:0;border-radius:8px;
+    width:100%;min-width:0;margin:0;padding:8px 11px;border:0;border-radius:5px;
     font:inherit;font-size:13px;font-weight:500;line-height:1.5;text-align:left;
     overflow-wrap:anywhere;white-space:normal;color:inherit;background:none
   }
-  .bfb-ctx-item[data-icon="userMinus"]{--tone:var(--amber)}
-  .bfb-ctx-item[data-icon="black"]{--tone:var(--danger);color:var(--danger)}
-  .bfb-ctx-item[data-icon="allow"]{--tone:var(--success)}
-  .bfb-ctx-item[data-icon="video"]{--tone:var(--brand)}
-  .bfb-ctx-item[data-icon="hide"]{--tone:var(--violet)}
-  .bfb-ctx-item[data-icon="list"]{--tone:var(--teal)}
-  .bfb-icon {
-    flex:none;display:block;box-sizing:content-box;padding:3px;border-radius:7px;color:var(--tone);
-    background:color-mix(in srgb,currentColor 14%,transparent);pointer-events:none
-  }
-  .bfb-ctx-item:is(:hover,:focus-visible){outline:none;background:var(--soft);background:color-mix(in srgb,var(--tone) 12%,var(--paper))}
-  .bfb-ctx-item:focus-visible{box-shadow:inset 0 0 0 1px var(--tone)}
+  .bfb-icon{flex:none;display:block;color:var(--sub);pointer-events:none}
+  .bfb-ctx-item:is([data-icon="userMinus"],[data-icon="video"],[data-icon="list"]) .bfb-icon{color:var(--blue)}
+  .bfb-ctx-item[data-icon="black"] .bfb-icon{color:var(--danger)}
+  .bfb-ctx-item:is(:hover,:focus-visible){background:var(--soft)}
+  .bfb-ctx-item:focus-visible{outline:1px solid var(--sub);outline-offset:-1px}
   .ctx-divider{margin:5px 8px;height:1px;background:var(--line)}
 `;
 

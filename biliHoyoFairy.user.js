@@ -3,7 +3,7 @@
 // @name:zh-CN   biliHF-fork
 // @name:en      biliHF-fork
 // @namespace    https://github.com/MX703DR/biliHF-fork
-// @version      1.5.2
+// @version      1.5.3
 // @description  B站(bilibili/哔哩哔哩)推荐流净化与屏蔽脚本：屏蔽黑流量、引战视频、商业广告与不想看的 UP 主。支持按 标签/UP主/UID/关键词(可正则)/分区/时长/播放量/BV 精准过滤；覆盖首页/热门/排行榜/搜索/播放页/动态/评论区；白名单优先防误伤；右键一键屏蔽/拉黑(同步账号黑名单)；内置预置关键词库与规则订阅。
 // @description:en  Clean up & block the bilibili recommendation feed: hide clickbait, flame-bait, ads and unwanted UP owners. Filter by tag/UP/UID/keyword(regex)/category/duration/views/BV across home, popular, ranking, search, video, dynamic pages and comments; whitelist priority; one-click block synced to the account blacklist; preset keyword library and rule subscriptions.
 // @author       gendu-amd
@@ -34,7 +34,7 @@
 "use strict";
 (() => {
   // src/meta.js
-  var version = "1.5.2";
+  var version = "1.5.3";
   var scriptName = "biliHF-fork";
   var updateURL = "https://raw.githubusercontent.com/MX703DR/biliHF-fork/main/biliHoyoFairy.user.js";
 
@@ -5433,27 +5433,19 @@
     transform:translateY(clamp(8px,var(--y),100vh - 100% - 8px));
     width:var(--width);max-width:calc(100% - 16px);max-height:calc(100% - 16px);
     padding:6px;overflow:auto;overscroll-behavior:contain;user-select:none;
-    color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:13px;box-shadow:0 10px 32px #0003;
+    color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 20px #0002;
   }
   .bfb-ctx-item {
-    --tone:var(--blue);
     appearance:none;display:flex;align-items:center;box-sizing:border-box;gap:10px;cursor:pointer;
-    width:100%;min-width:0;margin:0;padding:7px 10px;border:0;border-radius:8px;
+    width:100%;min-width:0;margin:0;padding:8px 11px;border:0;border-radius:5px;
     font:inherit;font-size:13px;font-weight:500;line-height:1.5;text-align:left;
     overflow-wrap:anywhere;white-space:normal;color:inherit;background:none
   }
-  .bfb-ctx-item[data-icon="userMinus"]{--tone:var(--amber)}
-  .bfb-ctx-item[data-icon="black"]{--tone:var(--danger);color:var(--danger)}
-  .bfb-ctx-item[data-icon="allow"]{--tone:var(--success)}
-  .bfb-ctx-item[data-icon="video"]{--tone:var(--brand)}
-  .bfb-ctx-item[data-icon="hide"]{--tone:var(--violet)}
-  .bfb-ctx-item[data-icon="list"]{--tone:var(--teal)}
-  .bfb-icon {
-    flex:none;display:block;box-sizing:content-box;padding:3px;border-radius:7px;color:var(--tone);
-    background:color-mix(in srgb,currentColor 14%,transparent);pointer-events:none
-  }
-  .bfb-ctx-item:is(:hover,:focus-visible){outline:none;background:var(--soft);background:color-mix(in srgb,var(--tone) 12%,var(--paper))}
-  .bfb-ctx-item:focus-visible{box-shadow:inset 0 0 0 1px var(--tone)}
+  .bfb-icon{flex:none;display:block;color:var(--sub);pointer-events:none}
+  .bfb-ctx-item:is([data-icon="userMinus"],[data-icon="video"],[data-icon="list"]) .bfb-icon{color:var(--blue)}
+  .bfb-ctx-item[data-icon="black"] .bfb-icon{color:var(--danger)}
+  .bfb-ctx-item:is(:hover,:focus-visible){background:var(--soft)}
+  .bfb-ctx-item:focus-visible{outline:1px solid var(--sub);outline-offset:-1px}
   .ctx-divider{margin:5px 8px;height:1px;background:var(--line)}
 `;
   var overlayHost = null;
