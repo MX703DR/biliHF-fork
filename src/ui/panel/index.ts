@@ -51,7 +51,7 @@ function buildPanel(): HTMLElement {
         <span class="brand-icon">${icon('shield', 21)}</span>
         <div class="brand">${APP_NAME}<small><span class="version"></span><span class="page-context"></span></small></div>
         <button class="icon-btn search-toggle" title="搜索设置 (Ctrl+F)" aria-label="搜索设置" aria-controls="bfb-search">${icon('search',18)}</button>
-        <button id="bfb-check-update">${icon('refresh',14)}检查更新</button>
+        <button id="bfb-check-update" type="button" aria-live="polite">检查更新</button>
       </div>
       <div class="bfb-finder" id="bfb-search" hidden>
         <label>${icon('search',16)}<input type="search" placeholder="搜索设置，如右键、WebDAV" aria-label="搜索设置" autocomplete="off"></label>
@@ -59,7 +59,6 @@ function buildPanel(): HTMLElement {
       </div>
       <button class="icon-btn x" aria-label="关闭设置面板" title="关闭 (Esc)">${icon('close',20)}</button>
     </div>
-    <div id="bfb-update-result" role="status" hidden></div>
     <nav class="tabs" aria-label="设置分类"></nav>
     <nav class="tool-tabs" id="bfb-tools" aria-label="工具分类" hidden></nav>
     <div class="bfb-content" tabindex="-1">
@@ -67,7 +66,7 @@ function buildPanel(): HTMLElement {
       <div class="bfb-results" hidden></div>
     </div>`;
   q(p, '.version').textContent = 'v' + VERSION;
-  bindUpdate(q(p, '#bfb-check-update'), q(p, '#bfb-update-result'));
+  bindUpdate(q(p, '#bfb-check-update'));
   q(p, '.x').onclick = closePanel;
   const tabs = q(p, '.tabs');
   const tools = q(p, '.tool-tabs');

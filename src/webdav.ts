@@ -111,6 +111,16 @@ interface WebDavResponse {
   responseHeaders: string;
 }
 
+// 油猴的 error 有时包含完整文件路径，面板只展示域名和可操作的原因。
+function connectionError(url: string, detail = ''): Error {
+  const host = new URL(url).hostname;
+  if (/@connect/i.test(detail)) return new Error(`脚本管理器未允许访问 ${host}，请检查脚本的 @connect 域名权限。`);
+  if (/blocked by the user|refused to connect|permission denied/i.test(detail)) {
+    return new Error(`脚本管理器未允许访问 ${host}。请在油猴中解除拒绝，再选择「总是允许此域名」。`);
+  }
+  return new Error(`无法连接 ${host}，请检查网络、证书和 WebDAV 服务状态。`);
+}
+
 function webDavRequest(
   settings: WebDavSettings,
   url: string,
@@ -140,7 +150,8 @@ function webDavRequest(
         }
         else reject(new Error(webDavStatusText(r.status)));
       },
-      onerror: () => reject(new Error(`网络连接失败，请先在脚本管理器中允许访问 ${new URL(url).hostname}，再检查地址、证书和 WebDAV 服务状态`)),
+      onerror: r => reject(connectionError(url, r?.error)),
+      onabort: () => reject(new Error('WebDAV 请求已取消')),
       ontimeout: () => reject(new Error('连接超时，请稍后重试')),
     });
     if (!sent) reject(new Error('当前脚本管理器不支持 WebDAV 网络请求'));

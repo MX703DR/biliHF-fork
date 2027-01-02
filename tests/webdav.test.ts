@@ -26,6 +26,7 @@ import {
   writePiliPlusBlockedUsers,
 } from '../src/webdav';
 import { WEBDAV_SETTINGS_KEY } from '../src/constants';
+import { banner } from '../src/meta.js';
 import { CONFIG, DEFAULT_CONFIG } from '../src/config';
 
 const requestMock = vi.mocked(gmRequest);
@@ -191,7 +192,7 @@ describe('PiliPlus 自定义路径与独立登录', () => {
   });
 
   it('独立域名探测失败不发送密钥', async () => {
-    requestMock.mockImplementation((opts: any) => { expect(opts.headers.Authorization).toBeUndefined(); opts.onerror(); return true; });
+    requestMock.mockImplementation((opts: any) => { expect(opts.headers.Authorization).toBeUndefined(); opts.onerror({ error: 'Request was blocked by the user' }); return true; });
     await expect(testPiliPlusConnection(independent())).rejects.toThrow('允许访问 other.example');
     expect(requestMock).toHaveBeenCalledOnce();
   });
@@ -220,6 +221,10 @@ describe('PiliPlus 自定义路径与独立登录', () => {
 });
 
 describe('WebDAV 网络请求', () => {
+  it('保留已知服务，并允许油猴对用户指定的域名发起授权询问', () => {
+    expect(banner).toMatch(/^\/\/ @connect\s+dav\.jianguoyun\.com$/m);
+    expect(banner).toMatch(/^\/\/ @connect\s+\*$/m);
+  });
   it('通用域名授权探测只读自身，不携带凭据，401 不误判为认证失败', async () => {
     requestMock.mockImplementation((opts: any) => {
       expect(opts.method).toBe('PROPFIND'); expect(opts.headers.Depth).toBe('0'); expect(opts.url).toBe(settings().url);
@@ -228,9 +233,20 @@ describe('WebDAV 网络请求', () => {
     });
     await expect(requestWebDavAccess(settings())).resolves.toBeUndefined(); expect(requestMock).toHaveBeenCalledOnce();
   });
-  it('探测被管理器拒绝时，报告实际域名且不进入带凭据的目录请求', async () => {
-    requestMock.mockImplementation((opts: any) => { opts.onerror(); return true; });
-    await expect(testWebDavConnection(settings())).rejects.toThrow('允许访问 dav.example.com'); expect(requestMock).toHaveBeenCalledOnce();
+  it.each([
+    ['This domain is not a part of the @connect list', '@connect'],
+    ['Request was blocked by the user', '总是允许此域名'],
+    ['net::ERR_CONNECTION_RESET', '无法连接'],
+  ])('区分授权与网络错误，探测失败不携带密钥或回显路径 %s', async (detail, message) => {
+    requestMock.mockImplementation((opts: any) => {
+      expect(opts.headers.Authorization).toBeUndefined();
+      opts.onerror({ error: `${detail} https://dav.example.com/private/path` }); return true;
+    });
+    const error = await testWebDavConnection(settings()).catch(e => e);
+    expect(error.message).toContain('dav.example.com');
+    expect(error.message).toContain(message);
+    expect(error.message).not.toContain('/private/');
+    expect(requestMock).toHaveBeenCalledOnce();
   });
   it('MKCOL 自动建文件夹，然后 PUT 配置；凭据不进入备份', async () => {
     const methods: string[] = [];

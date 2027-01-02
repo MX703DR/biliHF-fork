@@ -2,7 +2,6 @@ import { APP_NAME, VERSION } from '../../constants';
 import { updateURL } from '../../meta.js';
 import { gmRequest } from '../../gm';
 import { cmpVer } from '../../subscriptions/refresh';
-import { icon } from '../icons';
 
 // 只读取此项目的 UserScript 头。更新入口始终取构建时的固定地址，不采用响应里的链接。
 export function remoteVersion(text: string): string {
@@ -35,58 +34,31 @@ export function checkForUpdate(): Promise<string> {
   return pending;
 }
 
-export function bindUpdate(button: HTMLButtonElement, result: HTMLElement): void {
+export function bindUpdate(button: HTMLButtonElement): void {
+  let available = false;
+  const show = (state: string, label: string, title: string) => {
+    button.dataset.state = state;
+    button.textContent = label;
+    button.title = title;
+  };
   button.onclick = async () => {
+    if (button.disabled) return;
+    if (available) {
+      // 由用户再次点击直接打开固定的 .user.js 地址，交给脚本管理器确认安装。
+      window.open(updateURL, '_blank', 'noopener,noreferrer');
+      return;
+    }
     button.disabled = true;
-    result.hidden = true;
-    const label = button.innerHTML;
-    button.textContent = '检查中…';
-    const message = document.createElement('span');
-    const dismiss = document.createElement('button');
-    dismiss.className = 'icon-btn';
-    dismiss.innerHTML = icon('close', 15);
-    dismiss.setAttribute('aria-label', '关闭更新提示');
-    dismiss.onclick = () => { result.hidden = true; button.focus(); };
-    result.replaceChildren(message, dismiss);
+    show('pending', '检查中…', '正在读取版本信息');
     try {
       const latest = await checkForUpdate();
-      const newer = cmpVer(latest, VERSION) > 0;
-      result.dataset.state = newer ? 'available' : 'success';
-      message.textContent = newer ? `发现新版本 v${latest}，请在油猴中确认更新。` :
-        latest === VERSION ? `已是最新版本 v${VERSION}` : `当前 v${VERSION}，更新源为 v${latest}，无需更新`;
-      if (newer) {
-        const link = document.createElement('a');
-        link.href = updateURL;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        link.textContent = '前往更新';
-        link.title = '若浏览器接管安装，请复制链接到油猴的「从 URL 安装」';
-        const copy = document.createElement('button');
-        copy.textContent = '复制地址';
-        copy.title = '在油猴的「实用工具 → 从 URL 安装」里粘贴';
-        copy.onclick = async () => {
-          try {
-            await navigator.clipboard.writeText(updateURL);
-            copy.textContent = '已复制';
-            message.textContent = '请在油猴「实用工具 → 从 URL 安装」中粘贴。';
-          } catch {
-            const field = document.createElement('input');
-            field.readOnly = true;
-            field.value = updateURL;
-            field.setAttribute('aria-label', '更新地址');
-            message.replaceChildren(field);
-            field.select();
-          }
-        };
-        dismiss.before(link, copy);
-      }
+      available = cmpVer(latest, VERSION) > 0;
+      if (available) show('available', `更新 v${latest}`, `在油猴中确认更新到 v${latest}`);
+      else show('success', '已是最新', `更新源 v${latest}，点击重新检查`);
     } catch (e) {
-      result.dataset.state = 'error';
-      message.textContent = e instanceof Error ? e.message : '检查失败，请稍后重试';
+      show('error', '重新检查', e instanceof Error ? e.message : '检查失败，请稍后重试');
     } finally {
-      result.hidden = false;
       button.disabled = false;
-      button.innerHTML = label;
     }
   };
 }

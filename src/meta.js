@@ -1,10 +1,11 @@
 // UserScript 元数据（构建产物的头部）。版本号单一来源在此处维护。
 // scripts/build.mjs 会把 banner 原样 prepend 到打包产物 biliHoyoFairy.user.js。
-export const version = '1.3.0';
+export const version = '1.4.0';
 export const scriptName = 'biliHF-fork';
 // 已安装的脚本使用这个更新地址，改显示名时保留入口文件名。
 export const updateURL = 'https://raw.githubusercontent.com/MX703DR/biliHF-fork/main/biliHoyoFairy.user.js';
 
+// 固定服务逐项声明。用户自选的 WebDAV / 订阅域名需要 @connect * 才能由油猴逐域询问。
 // 运行时代码也引用名称和版本。构建时只在文件开头写一份脚本头，移除未使用的模板。
 export const banner = /* @__PURE__ */ makeBanner();
 function makeBanner() {
@@ -28,6 +29,7 @@ function makeBanner() {
 // @connect      raw.githubusercontent.com
 // @connect      cdn.jsdelivr.net
 // @connect      gitee.com
+// @connect      *
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_addValueChangeListener

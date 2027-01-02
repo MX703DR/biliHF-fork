@@ -3,7 +3,7 @@
 // @name:zh-CN   biliHF-fork
 // @name:en      biliHF-fork
 // @namespace    https://github.com/MX703DR/biliHF-fork
-// @version      1.3.0
+// @version      1.4.0
 // @description  B站(bilibili/哔哩哔哩)推荐流净化与屏蔽脚本：屏蔽黑流量、引战视频、商业广告与不想看的 UP 主。支持按 标签/UP主/UID/关键词(可正则)/分区/时长/播放量/BV 精准过滤；覆盖首页/热门/排行榜/搜索/播放页/动态/评论区；白名单优先防误伤；右键一键屏蔽/拉黑(同步账号黑名单)；内置预置关键词库与规则订阅。
 // @description:en  Clean up & block the bilibili recommendation feed: hide clickbait, flame-bait, ads and unwanted UP owners. Filter by tag/UP/UID/keyword(regex)/category/duration/views/BV across home, popular, ranking, search, video, dynamic pages and comments; whitelist priority; one-click block synced to the account blacklist; preset keyword library and rule subscriptions.
 // @author       gendu-amd
@@ -18,6 +18,7 @@
 // @connect      raw.githubusercontent.com
 // @connect      cdn.jsdelivr.net
 // @connect      gitee.com
+// @connect      *
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_addValueChangeListener
@@ -33,7 +34,7 @@
 "use strict";
 (() => {
   // src/meta.js
-  var version = "1.3.0";
+  var version = "1.4.0";
   var scriptName = "biliHF-fork";
   var updateURL = "https://raw.githubusercontent.com/MX703DR/biliHF-fork/main/biliHoyoFairy.user.js";
 
@@ -5786,19 +5787,15 @@
     #bfb-panel .brand{font-size:14.5px;font-weight:700;letter-spacing:-.2px;line-height:1.3;min-width:0;white-space:nowrap}
     #bfb-panel .brand small{display:flex;align-items:center;gap:7px;font-size:11.5px;line-height:1.4;font-weight:500;color:var(--muted);margin-top:1px}
     #bfb-panel .page-context:not(:empty)::before{content:"";display:inline-block;width:3px;height:3px;border-radius:50%;background:currentColor;margin:0 7px 3px 0}
-    #bfb-panel #bfb-check-update{white-space:nowrap;flex:none;font-size:12px;padding:6px 8px;color:var(--sub);border-color:var(--line);gap:4px}
+    #bfb-panel #bfb-check-update{white-space:nowrap;flex:none;font-size:12px;padding:6px 8px;color:var(--sub);border-color:var(--line)}
     #bfb-panel .icon-btn{padding:5px;color:var(--sub);flex:none}
     #bfb-panel .search-toggle{margin-left:auto}
     #bfb-panel button:is(.icon-btn,#bfb-check-update):hover{color:var(--ink);background:var(--soft)}
-    #bfb-panel #bfb-update-result{display:flex;align-items:center;flex-wrap:wrap;gap:5px 10px;padding:7px 13px;font-size:13px;background:var(--paper);border-bottom:1px solid var(--line)}
-    #bfb-panel #bfb-update-result span{flex:1;min-width:0;overflow-wrap:anywhere}
-    #bfb-panel #bfb-update-result[data-state=available] span{flex:1 0 100%}
-    #bfb-panel #bfb-update-result .icon-btn{margin-left:auto}
-    #bfb-panel #bfb-update-result button:not(.icon-btn){font-size:12px;color:var(--brand);padding:4px 7px;white-space:nowrap;background:var(--tint)}
-    #bfb-panel #bfb-update-result[data-state=error]{color:var(--danger)}
+    #bfb-panel #bfb-check-update[data-state=available]{background:var(--accent);color:var(--on);font-weight:650}
+    #bfb-panel #bfb-check-update[data-state=success]{color:var(--success)}
+    #bfb-panel #bfb-check-update[data-state=error]{color:var(--danger)}
     #bfb-panel a{color:var(--brand);text-decoration:none;font-size:inherit}
     #bfb-panel a:hover{text-decoration:underline}
-    #bfb-panel #bfb-update-result a{white-space:nowrap;font-weight:600}
     #bfb-panel .bfb-finder label{display:flex;flex:1;align-items:center;gap:7px;min-width:0;padding:0 10px;cursor:text;
       color:var(--muted);background:var(--soft);border-radius:9px;border:1px solid transparent}
     #bfb-panel .bfb-finder label:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--glow);background:var(--paper)}
@@ -6013,7 +6010,7 @@
     .bfb-modal-back input.bfb-modal-input{background:var(--soft);border:1px solid var(--edge);color:var(--ink);border-radius:8px;padding:9px 11px;margin-top:10px}
     @media(max-width:410px){
       #bfb-panel .bfb-heading{gap:5px}
-      #bfb-panel #bfb-check-update svg{display:none}
+      #bfb-panel #bfb-check-update{padding-inline:5px}
       #bfb-panel .bfb-header{padding-inline:10px 7px}
       #bfb-panel .bfb-content{padding-inline:8px}
       #bfb-panel .tool-tabs{margin-inline:8px}
@@ -7327,6 +7324,14 @@
     for (const byte of bytes) binary += String.fromCharCode(byte);
     return "Basic " + btoa(binary);
   }
+  function connectionError(url, detail = "") {
+    const host = new URL(url).hostname;
+    if (/@connect/i.test(detail)) return new Error(`脚本管理器未允许访问 ${host}，请检查脚本的 @connect 域名权限。`);
+    if (/blocked by the user|refused to connect|permission denied/i.test(detail)) {
+      return new Error(`脚本管理器未允许访问 ${host}。请在油猴中解除拒绝，再选择「总是允许此域名」。`);
+    }
+    return new Error(`无法连接 ${host}，请检查网络、证书和 WebDAV 服务状态。`);
+  }
   function webDavRequest(settings, url, method, data, acceptedStatuses = [], extraHeaders = {}) {
     return new Promise((resolve, reject) => {
       if (!repositoryRelativePath(settings.url, url)) return reject(new Error("WebDAV 目标超出仓库范围"));
@@ -7349,7 +7354,8 @@
             resolve({ status: r.status, body: r.responseText || "", responseHeaders: r.responseHeaders || "" });
           } else reject(new Error(webDavStatusText(r.status)));
         },
-        onerror: () => reject(new Error(`网络连接失败，请先在脚本管理器中允许访问 ${new URL(url).hostname}，再检查地址、证书和 WebDAV 服务状态`)),
+        onerror: (r) => reject(connectionError(url, r?.error)),
+        onabort: () => reject(new Error("WebDAV 请求已取消")),
         ontimeout: () => reject(new Error("连接超时，请稍后重试"))
       });
       if (!sent) reject(new Error("当前脚本管理器不支持 WebDAV 网络请求"));
@@ -7641,7 +7647,7 @@ ${indent.slice(0, -4)}}`;
         <div class="stat" id="bfb-wd-status" role="status"></div>
         <details class="help"><summary>备份位置与权限</summary>
           <div class="hint" id="bfb-wd-path"></div>
-          <div class="hint">首次备份自动创建目录。新备份不存在时会从旧目录恢复。备份不含登录凭据、统计和个人状态。请使用 HTTPS。测试只读，油猴询问时只需允许当前域名。</div>
+          <div class="hint">测试只读。首次连接时请核对域名，选择「总是允许此域名」。首次备份自动建目录，恢复时兼容旧目录。备份不含登录凭据、统计和个人状态。请使用 HTTPS。</div>
         </details>
       </section>
       <section class="sec">
@@ -7807,7 +7813,7 @@ ${indent.slice(0, -4)}}`;
       };
       q(sec, "#bfb-wd-test").onclick = async () => {
         setBusy(true);
-        status.textContent = "正在验证仓库。若油猴提示，请允许访问该域名…";
+        status.textContent = "正在验证仓库。油猴询问时请选择「总是允许此域名」。";
         try {
           const result = await testWebDavConnection(readAndSave());
           status.textContent = result.legacy ? "连接成功，已找到旧版备份，可直接恢复。" : result.backupExists ? "连接成功，已找到脚本备份。" : "连接成功，点击“立即备份”创建备份。";
@@ -7820,7 +7826,7 @@ ${indent.slice(0, -4)}}`;
       };
       q(sec, "#bfb-wd-piliplus-test").onclick = async () => {
         setBusy(true, true);
-        status.textContent = "正在只读校验配置文件。若油猴提示，请允许访问该域名…";
+        status.textContent = "正在只读校验文件。油猴询问时请选择「总是允许此域名」。";
         try {
           const s = readAndSave();
           const selected = discoveryKey === key(s) && device.value ? device.value : void 0;
@@ -8760,60 +8766,30 @@ ${r.line}`, {
     });
     return pending2;
   }
-  function bindUpdate(button, result) {
+  function bindUpdate(button) {
+    let available = false;
+    const show = (state, label, title) => {
+      button.dataset.state = state;
+      button.textContent = label;
+      button.title = title;
+    };
     button.onclick = async () => {
+      if (button.disabled) return;
+      if (available) {
+        window.open(updateURL, "_blank", "noopener,noreferrer");
+        return;
+      }
       button.disabled = true;
-      result.hidden = true;
-      const label = button.innerHTML;
-      button.textContent = "检查中…";
-      const message = document.createElement("span");
-      const dismiss = document.createElement("button");
-      dismiss.className = "icon-btn";
-      dismiss.innerHTML = icon("close", 15);
-      dismiss.setAttribute("aria-label", "关闭更新提示");
-      dismiss.onclick = () => {
-        result.hidden = true;
-        button.focus();
-      };
-      result.replaceChildren(message, dismiss);
+      show("pending", "检查中…", "正在读取版本信息");
       try {
         const latest = await checkForUpdate();
-        const newer = cmpVer(latest, VERSION) > 0;
-        result.dataset.state = newer ? "available" : "success";
-        message.textContent = newer ? `发现新版本 v${latest}，请在油猴中确认更新。` : latest === VERSION ? `已是最新版本 v${VERSION}` : `当前 v${VERSION}，更新源为 v${latest}，无需更新`;
-        if (newer) {
-          const link = document.createElement("a");
-          link.href = updateURL;
-          link.target = "_blank";
-          link.rel = "noopener noreferrer";
-          link.textContent = "前往更新";
-          link.title = "若浏览器接管安装，请复制链接到油猴的「从 URL 安装」";
-          const copy = document.createElement("button");
-          copy.textContent = "复制地址";
-          copy.title = "在油猴的「实用工具 → 从 URL 安装」里粘贴";
-          copy.onclick = async () => {
-            try {
-              await navigator.clipboard.writeText(updateURL);
-              copy.textContent = "已复制";
-              message.textContent = "请在油猴「实用工具 → 从 URL 安装」中粘贴。";
-            } catch {
-              const field = document.createElement("input");
-              field.readOnly = true;
-              field.value = updateURL;
-              field.setAttribute("aria-label", "更新地址");
-              message.replaceChildren(field);
-              field.select();
-            }
-          };
-          dismiss.before(link, copy);
-        }
+        available = cmpVer(latest, VERSION) > 0;
+        if (available) show("available", `更新 v${latest}`, `在油猴中确认更新到 v${latest}`);
+        else show("success", "已是最新", `更新源 v${latest}，点击重新检查`);
       } catch (e) {
-        result.dataset.state = "error";
-        message.textContent = e instanceof Error ? e.message : "检查失败，请稍后重试";
+        show("error", "重新检查", e instanceof Error ? e.message : "检查失败，请稍后重试");
       } finally {
-        result.hidden = false;
         button.disabled = false;
-        button.innerHTML = label;
       }
     };
   }
@@ -8943,7 +8919,7 @@ ${r.line}`, {
         <span class="brand-icon">${icon("shield", 21)}</span>
         <div class="brand">${scriptName}<small><span class="version"></span><span class="page-context"></span></small></div>
         <button class="icon-btn search-toggle" title="搜索设置 (Ctrl+F)" aria-label="搜索设置" aria-controls="bfb-search">${icon("search", 18)}</button>
-        <button id="bfb-check-update">${icon("refresh", 14)}检查更新</button>
+        <button id="bfb-check-update" type="button" aria-live="polite">检查更新</button>
       </div>
       <div class="bfb-finder" id="bfb-search" hidden>
         <label>${icon("search", 16)}<input type="search" placeholder="搜索设置，如右键、WebDAV" aria-label="搜索设置" autocomplete="off"></label>
@@ -8951,7 +8927,6 @@ ${r.line}`, {
       </div>
       <button class="icon-btn x" aria-label="关闭设置面板" title="关闭 (Esc)">${icon("close", 20)}</button>
     </div>
-    <div id="bfb-update-result" role="status" hidden></div>
     <nav class="tabs" aria-label="设置分类"></nav>
     <nav class="tool-tabs" id="bfb-tools" aria-label="工具分类" hidden></nav>
     <div class="bfb-content" tabindex="-1">
@@ -8959,7 +8934,7 @@ ${r.line}`, {
       <div class="bfb-results" hidden></div>
     </div>`;
     q(p, ".version").textContent = "v" + VERSION;
-    bindUpdate(q(p, "#bfb-check-update"), q(p, "#bfb-update-result"));
+    bindUpdate(q(p, "#bfb-check-update"));
     q(p, ".x").onclick = closePanel;
     const tabs = q(p, ".tabs");
     const tools = q(p, ".tool-tabs");

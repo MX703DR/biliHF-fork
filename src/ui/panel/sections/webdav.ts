@@ -33,7 +33,7 @@ export const webdavSection: PanelSection = {
         <div class="stat" id="bfb-wd-status" role="status"></div>
         <details class="help"><summary>备份位置与权限</summary>
           <div class="hint" id="bfb-wd-path"></div>
-          <div class="hint">首次备份自动创建目录。新备份不存在时会从旧目录恢复。备份不含登录凭据、统计和个人状态。请使用 HTTPS。测试只读，油猴询问时只需允许当前域名。</div>
+          <div class="hint">测试只读。首次连接时请核对域名，选择「总是允许此域名」。首次备份自动建目录，恢复时兼容旧目录。备份不含登录凭据、统计和个人状态。请使用 HTTPS。</div>
         </details>
       </section>
       <section class="sec">
@@ -160,7 +160,7 @@ export const webdavSection: PanelSection = {
       try { readAndSave(); } catch (e) { status = saveState; fail(e); }
     };
     q(sec, '#bfb-wd-test').onclick = async () => {
-      setBusy(true); status.textContent = '正在验证仓库。若油猴提示，请允许访问该域名…';
+      setBusy(true); status.textContent = '正在验证仓库。油猴询问时请选择「总是允许此域名」。';
       try {
         const result = await testWebDavConnection(readAndSave());
         status.textContent = result.legacy ? '连接成功，已找到旧版备份，可直接恢复。'
@@ -169,7 +169,7 @@ export const webdavSection: PanelSection = {
       } catch (e) { fail(e); } finally { setBusy(false); }
     };
     q(sec, '#bfb-wd-piliplus-test').onclick = async () => {
-      setBusy(true, true); status.textContent = '正在只读校验配置文件。若油猴提示，请允许访问该域名…';
+      setBusy(true, true); status.textContent = '正在只读校验文件。油猴询问时请选择「总是允许此域名」。';
       try {
         const s = readAndSave();
         const selected = discoveryKey === key(s) && device.value ? device.value : undefined;

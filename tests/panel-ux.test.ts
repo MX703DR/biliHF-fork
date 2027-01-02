@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { banner, version, updateURL } from '../src/meta.js';
-import { checkForUpdate, remoteVersion } from '../src/ui/panel/update';
+import { VERSION } from '../src/constants';
+import { bindUpdate, checkForUpdate, remoteVersion } from '../src/ui/panel/update';
 import { pageBounds } from '../src/ui/pagination';
 import { FILTER_PAGES, TOOL_PAGES, findSettings, PAGES } from '../src/ui/panel/navigation';
 
@@ -39,6 +40,28 @@ describe('手动检查更新', () => {
     await expect(checkForUpdate()).rejects.toThrow('超时');
     await expect(checkForUpdate()).rejects.toThrow('503');
     await expect(checkForUpdate()).resolves.toBe(version);
+  });
+  it('只用一个按钮重试、检查和打开更新，确认前不跳转', async () => {
+    const open = vi.fn();
+    vi.stubGlobal('window', { open });
+    const request = vi.fn().mockImplementationOnce(opts => opts.ontimeout())
+      .mockImplementationOnce(opts => opts.onload({ status: 206, responseText: banner.replace(version, VERSION) }))
+      .mockImplementationOnce(opts => opts.onload({ status: 206, responseText: banner.replace(version, '99.1.0') }));
+    vi.stubGlobal('GM_xmlhttpRequest', request);
+    const button = { dataset: {}, disabled: false } as HTMLButtonElement;
+    bindUpdate(button);
+    const click = () => button.onclick!({} as PointerEvent);
+    await click();
+    expect(button.disabled).toBe(false);
+    expect(button.title).toContain('超时');
+    await click();
+    expect(button.textContent).toBe('已是最新');
+    await click();
+    expect(button.textContent).toBe('更新 v99.1.0');
+    expect(open).not.toHaveBeenCalled();
+    await click();
+    expect(open).toHaveBeenCalledWith(updateURL, '_blank', 'noopener,noreferrer');
+    expect(request).toHaveBeenCalledTimes(3);
   });
 });
 
