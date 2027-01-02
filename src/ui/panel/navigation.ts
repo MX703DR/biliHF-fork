@@ -1,18 +1,21 @@
-// 一级导航也是设置搜索的索引。只查功能名称和别名，不扫描用户的名单、地址、凭据和日志。
-export const PAGES = [
-  { id: 'base', name: '常规设置', group: '过滤设置', tip: '开关和规则自动保存，修改后立即生效。' },
-  { id: 'black', name: '视频黑名单', tip: '命中任意规则即可屏蔽。支持关键词和 /正则表达式/。' },
-  { id: 'allow', name: '视频白名单', tip: '白名单优先于视频屏蔽规则。' },
-  { id: 'api', name: '进阶过滤', tip: '按数据筛选视频，默认只使用页面和本地缓存。' },
-  { id: 'comment', name: '评论过滤', tip: '视频和动态下的评论使用独立名单。' },
-  { id: 'library', name: '规则与订阅', group: '管理工具', tip: '添加预置规则、管理订阅，或测试匹配效果。' },
-  { id: 'batch', name: '批量处理', tip: '本地屏蔽仅影响脚本。拉黑会修改 B 站账号黑名单。' },
-  { id: 'backup', name: '本地备份', tip: '用文件迁移规则，或从本机的自动备份恢复。' },
-  { id: 'cloud', name: '云端同步', tip: '用 WebDAV 备份脚本配置，或与 PiliPlus 合并屏蔽名单。' },
-  { id: 'log', name: '屏蔽记录', group: '活动与维护', tip: '查看本页的拦截原因，放行误拦的 UP 主。' },
-  { id: 'health', name: '运行诊断', tip: '检查过滤状态与规则命中情况。' },
+// 顶栏用短标签，搜索结果及辅助阅读使用完整名称。第二排只在“工具”中显示。
+export const FILTER_PAGES = [
+  { id: 'base', name: '常规设置', label: '常规' },
+  { id: 'black', name: '视频黑名单', label: '黑名单', tip: '命中任一规则即屏蔽，支持关键词和 /正则表达式/。' },
+  { id: 'allow', name: '视频白名单', label: '白名单', tip: '白名单优先于视频屏蔽规则。' },
+  { id: 'api', name: '进阶过滤', label: '进阶', tip: '默认只使用页面数据和本地缓存。' },
+  { id: 'comment', name: '评论过滤', label: '评论', tip: '视频和动态下的评论使用独立名单。' },
+] as const;
+export const TOOL_PAGES = [
+  { id: 'backup', name: '本地备份', label: '备份' },
+  { id: 'cloud', name: '云端同步', label: '云同步' },
+  { id: 'library', name: '规则与订阅', label: '规则库' },
+  { id: 'batch', name: '批量处理', label: '批量', tip: '本地屏蔽仅影响脚本。拉黑会修改 B 站账号黑名单。' },
+  { id: 'log', name: '屏蔽记录', label: '记录' },
+  { id: 'health', name: '运行诊断', label: '诊断' },
 ] as const;
 
+export const PAGES = [...FILTER_PAGES, ...TOOL_PAGES] as const;
 export type PageId = typeof PAGES[number]['id'];
 type Entry = [target: string, title: string, aliases?: string];
 const index: Record<PageId, Entry[]> = {
@@ -56,7 +59,7 @@ export function findSettings(query: string): { page: PageId; target: string; tit
   if (!words[0]) return [];
   return PAGES.flatMap(page => {
     const hits = index[page.id].filter(([, title, aliases]) => {
-      const value = normalize(page.name + title + (aliases || ''));
+      const value = normalize(page.name + page.label + title + (aliases || ''));
       return words.every(w => value.includes(w));
     });
     return hits.map(([target, title]) => ({ page: page.id, target: 'bfb-' + target, title }));

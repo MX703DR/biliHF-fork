@@ -29,7 +29,7 @@ export const ioSection: PanelSection = {
     io.innerHTML = `<h3>配置文件</h3>
       <div class="hint">导入时合并规则，使用文件中的过滤开关。导出不含凭据、统计和个人偏好。</div>
       <div class="toolbar"><button class="act" id="bfb-export">${icon('down')}导出配置</button><button class="act ghost" id="bfb-import">${icon('up')}导入配置</button></div>
-      <div class="line-action"><div>分享黑名单<small>导出后可托管到公开网址，供其他人订阅。</small></div>
+      <div class="line-action"><div>分享黑名单<small>上传至公开网址后可供他人订阅。</small></div>
       <button class="act ghost" id="bfb-export-sub">${icon('share',15)}导出订阅名单</button></div>`;
     host.appendChild(io);
 

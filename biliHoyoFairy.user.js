@@ -1,9 +1,9 @@
 // ==UserScript==
-// @name         biliHoyoFairy-MX703
-// @name:zh-CN   biliHoyoFairy-MX703
-// @name:en      biliHoyoFairy-MX703
+// @name         biliHF-fork
+// @name:zh-CN   biliHF-fork
+// @name:en      biliHF-fork
 // @namespace    https://github.com/MX703DR/biliHF-fork
-// @version      1.1.0
+// @version      1.2.0
 // @description  B站(bilibili/哔哩哔哩)推荐流净化与屏蔽脚本：屏蔽黑流量、引战视频、商业广告与不想看的 UP 主。支持按 标签/UP主/UID/关键词(可正则)/分区/时长/播放量/BV 精准过滤；覆盖首页/热门/排行榜/搜索/播放页/动态/评论区；白名单优先防误伤；右键一键屏蔽/拉黑(同步账号黑名单)；内置预置关键词库与规则订阅。
 // @description:en  Clean up & block the bilibili recommendation feed: hide clickbait, flame-bait, ads and unwanted UP owners. Filter by tag/UP/UID/keyword(regex)/category/duration/views/BV across home, popular, ranking, search, video, dynamic pages and comments; whitelist priority; one-click block synced to the account blacklist; preset keyword library and rule subscriptions.
 // @author       gendu-amd
@@ -33,44 +33,12 @@
 "use strict";
 (() => {
   // src/meta.js
-  var version = "1.1.0";
+  var version = "1.2.0";
+  var scriptName = "biliHF-fork";
   var updateURL = "https://raw.githubusercontent.com/MX703DR/biliHF-fork/main/biliHoyoFairy.user.js";
-  var banner = `// ==UserScript==
-// @name         biliHoyoFairy-MX703
-// @name:zh-CN   biliHoyoFairy-MX703
-// @name:en      biliHoyoFairy-MX703
-// @namespace    https://github.com/MX703DR/biliHF-fork
-// @version      ${version}
-// @description  B站(bilibili/哔哩哔哩)推荐流净化与屏蔽脚本：屏蔽黑流量、引战视频、商业广告与不想看的 UP 主。支持按 标签/UP主/UID/关键词(可正则)/分区/时长/播放量/BV 精准过滤；覆盖首页/热门/排行榜/搜索/播放页/动态/评论区；白名单优先防误伤；右键一键屏蔽/拉黑(同步账号黑名单)；内置预置关键词库与规则订阅。
-// @description:en  Clean up & block the bilibili recommendation feed: hide clickbait, flame-bait, ads and unwanted UP owners. Filter by tag/UP/UID/keyword(regex)/category/duration/views/BV across home, popular, ranking, search, video, dynamic pages and comments; whitelist priority; one-click block synced to the account blacklist; preset keyword library and rule subscriptions.
-// @author       gendu-amd
-// @match        https://www.bilibili.com/*
-// @match        https://search.bilibili.com/*
-// @match        https://t.bilibili.com/*
-// @match        https://space.bilibili.com/*
-// @updateURL    ${updateURL}
-// @downloadURL  ${updateURL}
-// @connect      api.bilibili.com
-// @connect      dav.jianguoyun.com
-// @connect      raw.githubusercontent.com
-// @connect      cdn.jsdelivr.net
-// @connect      gitee.com
-// @grant        GM_setValue
-// @grant        GM_getValue
-// @grant        GM_addValueChangeListener
-// @grant        GM_deleteValue
-// @grant        GM_addStyle
-// @grant        GM_xmlhttpRequest
-// @grant        GM_registerMenuCommand
-// @grant        unsafeWindow
-// @run-at       document-start
-// @license      MIT
-// ==/UserScript==
-`;
 
   // src/constants.ts
   var VERSION = typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version || version;
-  var APP_NAME = "biliHoyoFairy-MX703";
   var STORE_KEY = "bfb_config_v2";
   var STORE_BACKUP_KEY = "bfb_config_corrupt_backup";
   var STATS_KEY = "bfb_stats_v1";
@@ -816,11 +784,11 @@
     }
     return JSON.stringify(
       {
-        app: APP_NAME,
+        app: scriptName,
         format: 1,
         meta: {
           title: title || "我的名单",
-          description: `由 ${APP_NAME} 导出。托管到公开 URL 后，在「规则与订阅」中填写地址即可订阅。`,
+          description: `由 ${scriptName} 导出。托管到公开 URL 后，在「规则与订阅」中填写地址即可订阅。`,
           version: (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
           expires: "1d"
         },
@@ -833,7 +801,7 @@
   function exportConfig() {
     const c = structuredClone(CONFIG);
     NON_PORTABLE.forEach((k) => delete c[k]);
-    return JSON.stringify({ app: APP_NAME, version: VERSION, config: c }, null, 2);
+    return JSON.stringify({ app: scriptName, version: VERSION, config: c }, null, 2);
   }
   var IMPORT_ARRAY_CAP = 5e4;
   function sanitizeConfigInput(input, ref = DEFAULT_CONFIG) {
@@ -883,11 +851,11 @@
   function log(...args) {
     if (!CONFIG.debug) return;
     const out = args.length === 1 && typeof args[0] === "function" ? [args[0]()] : args;
-    console.log(`%c[${APP_NAME}]%c`, BADGE, "color:inherit", ...out);
+    console.log(`%c[${scriptName}]%c`, BADGE, "color:inherit", ...out);
   }
   function logErr(where, e) {
     try {
-      console.warn(`%c[${APP_NAME}]%c ${where}`, BADGE, "color:#e74c3c", e);
+      console.warn(`%c[${scriptName}]%c ${where}`, BADGE, "color:#e74c3c", e);
     } catch (_) {
     }
   }
@@ -5640,52 +5608,56 @@
     #bfb-panel fieldset{border:0;min-inline-size:0}
     #bfb-panel,#bfb-panel *{scrollbar-width:thin;scrollbar-color:var(--edge) transparent}
     #bfb-panel{box-sizing:border-box;position:fixed;inset:0 0 0 auto;z-index:100000;display:flex;flex-direction:column;
-      width:clamp(690px,53vw,780px);max-width:100vw;overflow:hidden;background:var(--bg);border-left:1px solid var(--line);
-      box-shadow:-14px 0 50px rgba(14,17,28,.19);overscroll-behavior:contain;visibility:hidden;transform:translateX(101%);
+      width:400px;max-width:94vw;overflow:hidden;background:var(--bg);border-left:1px solid var(--line);
+      box-shadow:-6px 0 25px rgba(14,17,28,.16);overscroll-behavior:contain;visibility:hidden;transform:translateX(101%);
       transition:transform .21s cubic-bezier(.2,.8,.2,1),visibility 0s .21s;outline:0;isolation:isolate}
     #bfb-panel.open{visibility:visible;transform:none;transition-delay:0s}
-    #bfb-panel .bfb-header{display:flex;align-items:center;gap:10px;flex:none;padding:15px 20px;background:var(--paper);border-bottom:1px solid var(--line)}
-    #bfb-panel .brand-icon{display:grid;place-items:center;width:35px;height:35px;flex:none;border-radius:11px;background:var(--tint);color:var(--brand)}
-    #bfb-panel .brand{font-size:16px;font-weight:700;letter-spacing:-.3px;line-height:1.2;overflow-wrap:anywhere}
-    #bfb-panel .version,#bfb-panel .page-context{font-size:12px;padding:2px 7px;border-radius:6px;background:var(--soft);color:var(--sub);white-space:nowrap}
-    #bfb-panel #bfb-check-update{margin-left:auto;white-space:nowrap;font-size:13px;padding:6px 10px;color:var(--sub);border-color:var(--line)}
+    #bfb-panel .bfb-header{display:flex;align-items:center;gap:5px;flex:none;padding:10px 10px 6px 14px;background:var(--paper)}
+    #bfb-panel :is(.bfb-heading,.bfb-finder){display:flex;flex:1;gap:8px;align-items:center;min-width:0;height:36px}
+    #bfb-panel .brand-icon{display:grid;place-items:center;width:34px;height:34px;flex:none;border-radius:10px;background:var(--tint);color:var(--brand)}
+    #bfb-panel .brand{font-size:14.5px;font-weight:700;letter-spacing:-.2px;line-height:1.3;min-width:0;white-space:nowrap}
+    #bfb-panel .brand small{display:flex;align-items:center;gap:7px;font-size:11.5px;line-height:1.4;font-weight:500;color:var(--muted);margin-top:1px}
+    #bfb-panel .page-context:not(:empty)::before{content:"";display:inline-block;width:3px;height:3px;border-radius:50%;background:currentColor;margin:0 7px 3px 0}
+    #bfb-panel #bfb-check-update{white-space:nowrap;flex:none;font-size:12px;padding:6px 8px;color:var(--sub);border-color:var(--line);gap:4px}
     #bfb-panel .icon-btn{padding:5px;color:var(--sub);flex:none}
+    #bfb-panel .search-toggle{margin-left:auto}
     #bfb-panel button:is(.icon-btn,#bfb-check-update):hover{color:var(--ink);background:var(--soft)}
-    #bfb-panel #bfb-update-result{display:flex;align-items:center;gap:10px;padding:7px 20px;font-size:13px;background:var(--paper);border-bottom:1px solid var(--line)}
+    #bfb-panel #bfb-update-result{display:flex;align-items:center;flex-wrap:wrap;gap:5px 10px;padding:7px 13px;font-size:13px;background:var(--paper);border-bottom:1px solid var(--line)}
     #bfb-panel #bfb-update-result span{flex:1;min-width:0;overflow-wrap:anywhere}
+    #bfb-panel #bfb-update-result[data-state=available] span{flex:1 0 100%}
+    #bfb-panel #bfb-update-result .icon-btn{margin-left:auto}
     #bfb-panel #bfb-update-result button:not(.icon-btn){font-size:12px;color:var(--brand);padding:4px 7px;white-space:nowrap;background:var(--tint)}
     #bfb-panel #bfb-update-result[data-state=error]{color:var(--danger)}
     #bfb-panel a{color:var(--brand);text-decoration:none;font-size:inherit}
     #bfb-panel a:hover{text-decoration:underline}
     #bfb-panel #bfb-update-result a{white-space:nowrap;font-weight:600}
-    #bfb-panel .bfb-workspace{display:grid;grid-template-columns:170px minmax(0,1fr);grid-template-rows:minmax(0,1fr);flex:1;min-height:0}
-    #bfb-panel .bfb-side{display:flex;flex-direction:column;background:var(--paper);border-right:1px solid var(--line);min-width:0;min-height:0}
-    #bfb-panel .bfb-finder{display:flex;align-items:center;gap:7px;position:relative;margin:18px 12px 8px;color:var(--muted);padding:0 9px;
-      background:var(--soft);border-radius:9px;border:1px solid transparent;min-width:0}
-    #bfb-panel .bfb-finder:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--glow);background:var(--paper)}
-    #bfb-panel .bfb-finder input{flex:1;width:100%;height:35px;min-width:0;font-size:13px;color:var(--ink);padding:0;border:0;box-shadow:none;background:transparent;outline:none}
-    #bfb-panel .bfb-finder button{padding:3px;margin-right:-4px}
-    #bfb-panel .tabs{overflow-y:auto;overscroll-behavior:contain;padding:0 11px 14px;min-height:0}
-    #bfb-panel .page-picker{display:none}
-    #bfb-panel .nav-label{margin:18px 0 6px;padding:0 12px;font-size:11.5px;font-weight:600;color:var(--muted);letter-spacing:1px}
-    #bfb-panel .tab{width:100%;justify-content:flex-start;text-align:left;color:var(--sub);font-size:14px;padding:9px 11px;gap:10px;margin:1px 0;white-space:nowrap}
-    #bfb-panel .tab:hover{background:var(--soft);color:var(--ink)}
-    #bfb-panel .tab.active{background:var(--tint);color:var(--brand);font-weight:650}
-    #bfb-panel .bfb-content{padding:22px 22px 30px;min-width:0;overflow:auto;overscroll-behavior:contain;outline:0;overflow-anchor:none}
-    #bfb-panel .page-head{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;margin:0 1px 18px}
-    #bfb-panel h2{font-size:21px;font-weight:700;line-height:1.4}
-    #bfb-panel .page-context{border:1px solid var(--edge);background:transparent}
-    #bfb-panel .page-head p{width:100%;font-size:13px;color:var(--sub)}
+    #bfb-panel .bfb-finder label{display:flex;flex:1;align-items:center;gap:7px;min-width:0;padding:0 10px;cursor:text;
+      color:var(--muted);background:var(--soft);border-radius:9px;border:1px solid transparent}
+    #bfb-panel .bfb-finder label:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--glow);background:var(--paper)}
+    #bfb-panel .bfb-finder input{flex:1;height:33px;outline:none}
+    #bfb-panel .cancel-search{padding:5px 4px;color:var(--brand);flex:none}
+    #bfb-panel :is(.tabs,.tool-tabs){display:grid;grid-template-columns:repeat(6,minmax(0,1fr));align-items:center;flex:none}
+    #bfb-panel .tabs{padding:0 7px;background:var(--paper);border-bottom:1px solid var(--line)}
+    #bfb-panel .tab{position:relative;white-space:nowrap;color:var(--sub);font-size:13.5px;padding:8px 0 10px;border:0}
+    #bfb-panel .tab:hover{color:var(--ink);background:var(--soft)}
+    #bfb-panel .tab.active{color:var(--brand);font-weight:650}
+    #bfb-panel .tabs .active::after{content:"";position:absolute;bottom:-1px;left:24%;right:24%;height:3px;border-radius:3px;background:var(--accent)}
+    #bfb-panel .tool-tabs{padding:3px;margin:10px 11px 0;background:var(--soft);border-radius:10px}
+    #bfb-panel .tool-tabs .tab{font-size:12.5px;padding:6px 0;border-radius:7px}
+    #bfb-panel .tool-tabs .tab:hover{background:var(--hover)}
+    #bfb-panel .tool-tabs .active,#bfb-panel .tool-tabs .active:hover{background:var(--paper);box-shadow:0 1px 4px #0002}
+    #bfb-panel .bfb-content{flex:1;min-height:0;min-width:0;padding:11px 11px 18px;overflow:auto;overscroll-behavior:contain;outline:0;overflow-anchor:none}
+    #bfb-panel .page-tip:not(:empty){margin:0 3px 9px;font-size:12.5px;color:var(--sub)}
     #bfb-panel .bfb-group{display:none}
     #bfb-panel .bfb-group.active{display:block}
     #bfb-panel .bfb-results{border:1px solid var(--line);background:var(--paper);border-radius:13px;padding:6px}
-    #bfb-panel .bfb-results button{width:100%;padding:12px 10px;gap:10px;text-align:left;color:var(--sub)}
-    #bfb-panel .bfb-results button span{text-align:left;color:var(--ink);flex:1;font-size:14px}
+    #bfb-panel .bfb-results button{width:100%;padding:10px 8px;gap:8px;text-align:left;color:var(--sub)}
+    #bfb-panel .bfb-results button span{text-align:left;color:var(--ink);flex:1;font-size:13px;overflow-wrap:anywhere}
     #bfb-panel .bfb-results button:hover{background:var(--soft)}
     #bfb-panel .bfb-results button:first-child{color:var(--brand);background:var(--tint)}
     #bfb-panel .bfb-results small{flex:none}
     #bfb-panel .found{outline:2px solid var(--accent);outline-offset:2px;border-radius:8px}
-    #bfb-panel .sec{padding:16px 18px;border-radius:14px;border:1px solid var(--line);margin:0 0 14px;background:var(--paper);
+    #bfb-panel .sec{padding:13px 14px;border-radius:12px;border:1px solid var(--line);margin:0 0 10px;background:var(--paper);
       box-shadow:0 1px 3px rgba(20,24,50,.025);min-width:0;overflow-wrap:anywhere}
     #bfb-panel h3,#bfb-panel .sec>label:first-child{font-size:15px;font-weight:650;display:flex;align-items:center;justify-content:space-between;gap:8px}
     #bfb-panel h3{margin-bottom:8px}
@@ -5697,7 +5669,7 @@
     #bfb-panel code{background:var(--soft);padding:1px 4px;font:12px/1.55 ui-monospace,Consolas,monospace;border-radius:4px;overflow-wrap:anywhere}
     #bfb-panel small{display:block;color:var(--sub);font-size:12px;line-height:1.55;font-weight:400}
     #bfb-panel label{display:block;font-size:13px;font-weight:550;color:var(--ink);line-height:1.5}
-    #bfb-panel .switch,#bfb-panel .sec>.switch:first-child,#bfb-panel .line-action{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:11px 0;font-size:14px;font-weight:500;line-height:1.55}
+    #bfb-panel .switch,#bfb-panel .sec>.switch:first-child,#bfb-panel .line-action{display:flex;justify-content:space-between;align-items:center;gap:11px;padding:9px 0;font-size:13.5px;font-weight:500;line-height:1.5}
     #bfb-panel .switch{cursor:pointer;user-select:none}
     #bfb-panel .switch:first-child,#bfb-panel .sec>.switch:first-child{padding-top:0}
     #bfb-panel .switch:last-child,#bfb-panel .line-action:last-child{padding-bottom:0}
@@ -5725,8 +5697,9 @@
     #bfb-panel input:-webkit-autofill{-webkit-text-fill-color:var(--ink);box-shadow:0 0 0 1000px var(--paper) inset}
     #bfb-panel textarea{margin:10px 0 0;display:block;resize:vertical;min-height:75px}
     #bfb-panel .level-row input[type=number]{width:68px}
-    #bfb-panel .pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+    #bfb-panel .pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
     #bfb-panel :is(.pair,.bfb-webdav-fields,label)>:is(input:not([type=checkbox]),select){display:block;margin-top:5px}
+    #bfb-panel .bfb-finder label input[type=search]{margin:0}
     #bfb-panel .numgrid{width:100%;border-collapse:collapse;table-layout:fixed;margin-top:12px;color:var(--ink);font-size:13px}
     #bfb-panel .numgrid th{font-weight:500;color:var(--sub);font-size:12px}
     #bfb-panel .numgrid :is(th,td){text-align:left;padding:4px 10px 4px 0}
@@ -5735,7 +5708,8 @@
     #bfb-panel #bfb-range-notice,#bfb-panel [data-state=error]{color:var(--danger)}
     #bfb-panel [data-state=success]{color:var(--success)}
     #bfb-panel :is(.toolbar,.chip-bar,.row-actions,.list-tools){display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-    #bfb-panel .toolbar{margin-top:13px}
+    #bfb-panel .toolbar{margin-top:11px;gap:7px}
+    #bfb-panel button.act{font-size:12.5px;padding:7px 10px}
     #bfb-panel button.act,#bfb-panel .addrow button:not(.chip-search-x),#bfb-panel .chip-act.primary{
       background:var(--accent);color:var(--on);font-weight:600;border:1px solid transparent
     }
@@ -5748,7 +5722,8 @@
     #bfb-panel :is(h3 button.act,.chip-act,.log-pass,.log-blk,.log-undo,.bfb-pager button,.chip-search-x){font-size:12px;padding:5px 9px;border-radius:7px}
     #bfb-panel .line-action button{flex:none}
     #bfb-panel .snapshot strong{font-size:14px;font-weight:600}
-    #bfb-panel .bfb-webdav-fields{display:grid;gap:12px;margin-top:12px}
+    #bfb-panel .bfb-webdav-fields{display:grid;gap:9px;margin-top:10px}
+    #bfb-panel :is([data-page=cloud],[data-page=backup]) .toolbar button.act{flex:1 1 auto;padding-inline:6px}
     #bfb-panel .bfb-webdav-fields+.hint+.switch{padding:15px 0 0}
     #bfb-panel .cloud-save{display:flex;align-items:center;gap:10px;justify-content:space-between;padding:0 2px;color:var(--sub);font-size:12px;line-height:1.6}
     #bfb-panel .cloud-save button{flex:none}
@@ -5771,7 +5746,7 @@
     #bfb-panel :is(.addrow,.chip-search) input{flex:1}
     #bfb-panel .list-tools{justify-content:space-between;margin-top:10px}
     #bfb-panel .list-tools:has(.chip-bar:empty){display:none}
-    #bfb-panel .chip-search{flex:1 1 210px}
+    #bfb-panel .chip-search{flex:1 1 152px}
     #bfb-panel .chip-search input:not([type=checkbox]){padding:5px 10px}
     #bfb-panel .chip-bar{gap:5px}
     #bfb-panel .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
@@ -5788,7 +5763,8 @@
     #bfb-panel .chip[aria-pressed]:hover{border-color:var(--brand)}
     #bfb-panel .chip.sel[aria-pressed=true]{color:var(--brand);border-color:var(--brand);background:var(--tint)}
     #bfb-panel .chip.sel:after{content:"✓";font-weight:bold;margin-left:3px}
-    #bfb-panel .bfb-pager{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:10px 0;font-size:12px;color:var(--sub)}
+    #bfb-panel .bfb-pager{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin:10px 0;font-size:12px;color:var(--sub)}
+    #bfb-panel .bfb-pager button{padding:4px 6px}
     #bfb-panel .bfb-pager>span{margin-right:auto}
     #bfb-panel .bfb-pager label{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--sub)}
     #bfb-panel .bfb-pager input[type=number]{width:46px;margin:0;appearance:textfield;font-size:12px;padding:4px;text-align:center}
@@ -5800,14 +5776,14 @@
     #bfb-panel #bfb-presets .toolbar{gap:6px;margin-top:6px}
     #bfb-panel #bfb-presets button{font-size:12.5px;padding:6px 10px}
     #bfb-panel .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-    #bfb-panel .metrics>div{padding:11px;background:var(--bg);border-radius:10px;font-size:12px;color:var(--sub)}
-    #bfb-panel .metrics b{display:block;font-size:19px;margin-top:3px;color:var(--ink);line-height:1.3}
+    #bfb-panel .metrics>div{padding:9px;background:var(--bg);border-radius:10px;font-size:12px;color:var(--sub)}
+    #bfb-panel .metrics b{display:block;font-size:16px;margin-top:3px;color:var(--ink);line-height:1.3}
     #bfb-panel .metrics>div:first-child{background:var(--tint);color:var(--brand)}
     #bfb-panel .metrics>div:first-child b{color:inherit}
     #bfb-panel #bfb-log-tally{display:flex;align-items:center;flex-wrap:wrap;gap:6px 16px;margin:12px 0}
     #bfb-panel #bfb-log-tally b,#bfb-panel .rh-bar strong{color:var(--ink);font-weight:600}
     #bfb-panel .manage{font-size:13px}
-    #bfb-panel .log-row{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line);padding:10px 0}
+    #bfb-panel .log-row{display:flex;flex-direction:column;gap:8px;border-bottom:1px solid var(--line);padding:10px 0}
     #bfb-panel .log-row:last-child{border-bottom:0;padding-bottom:0}
     #bfb-panel .log-tx{flex:1;min-width:0;overflow-wrap:anywhere;font-size:13px;line-height:1.65}
     #bfb-panel .log-tx small{margin-top:3px}
@@ -5850,57 +5826,47 @@
     .bfb-modal-back .bfb-modal-btn.danger{color:white;background:#c53548}
     .bfb-modal-back .bfb-modal-btn.ghost{color:var(--ink);background:var(--soft)}
     .bfb-modal-back input.bfb-modal-input{background:var(--soft);border:1px solid var(--edge);color:var(--ink);border-radius:8px;padding:9px 11px;margin-top:10px}
-    @media(max-height:720px){
-      #bfb-panel .tab{padding-block:7px}
-      #bfb-panel .nav-label{margin-top:10px}
-      #bfb-panel .bfb-header{padding-block:10px}
-      #bfb-panel .bfb-finder{margin-top:12px}
-    }
-    @media(max-width:710px){
-      #bfb-panel{width:min(100vw,570px)}
-      #bfb-panel .bfb-header{padding:12px 15px}
-      #bfb-panel .bfb-workspace{display:flex;flex-direction:column}
-      #bfb-panel .bfb-side{flex-direction:row;gap:10px;align-items:center;flex:none;padding:10px 14px;border:0;border-bottom:1px solid var(--line)}
-      #bfb-panel .tabs{display:none}
-      #bfb-panel select.page-picker{display:block;flex:0 1 45%;padding:6px 26px 6px 9px;height:37px;appearance:none;cursor:pointer;
-        background-image:linear-gradient(45deg,transparent 49%,var(--sub) 50%),linear-gradient(135deg,var(--sub) 50%,transparent 51%);
-        background-position:right 15px center,right 10px center;background-size:5px 5px;background-repeat:no-repeat}
-      #bfb-panel .bfb-finder{flex:1;margin:0}
-      #bfb-panel .bfb-content{flex:1;padding:16px 14px}
-      #bfb-panel .sec{padding:15px}
-      #bfb-panel .page-head{margin-bottom:14px}
-      #bfb-panel h2{font-size:19px}
-    }
-    @media(max-width:480px){
-      #bfb-panel .bfb-header{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:0 8px;padding:10px 12px}
-      #bfb-panel .brand-icon{grid-row:1/3;grid-column:1}
-      #bfb-panel .brand{grid-area:1/2;font-size:14px}
-      #bfb-panel .version{grid-area:2/2;justify-self:start;background:transparent;padding:0;font-size:11px}
-      #bfb-panel #bfb-check-update{grid-area:1/3/3/4;font-size:12px;padding:6px}
-      #bfb-panel #bfb-update-result{flex-wrap:wrap;gap:5px 10px;padding:9px 14px}
-      #bfb-panel #bfb-update-result[data-state=available] span{flex:1 0 100%}
-      #bfb-panel #bfb-update-result .icon-btn{margin-left:auto}
-      #bfb-panel .x{grid-area:1/4/3/5}
-      #bfb-panel .sec{padding:13px}
-      #bfb-panel .bfb-content{padding:14px 10px}
-      #bfb-panel .bfb-side{padding:9px 11px}
-      #bfb-panel .metrics>div{padding:9px}
-      #bfb-panel .metrics b{font-size:16px}
-      #bfb-panel .toolbar{gap:7px}
-      #bfb-panel button.act{font-size:12.5px;padding:7px 10px}
-      #bfb-panel .bfb-webdav-fields .pair{grid-template-columns:1fr}
-      #bfb-panel #bfb-log-list .log-row{align-items:stretch;flex-direction:column}
-      #bfb-panel .bfb-pager{gap:5px}
-      #bfb-panel .bfb-pager button{padding:4px 6px}
-      #bfb-panel .snapshot small{font-size:11.5px}
-    }
-    @media(max-width:365px){
-      #bfb-panel .brand-icon{display:none}
-      #bfb-panel .brand,#bfb-panel .version{grid-column:1/3}
+    @media(max-width:410px){
+      #bfb-panel .bfb-heading{gap:5px}
       #bfb-panel #bfb-check-update svg{display:none}
+      #bfb-panel .bfb-header{padding-inline:10px 7px}
+      #bfb-panel .bfb-content{padding-inline:8px}
+      #bfb-panel .tool-tabs{margin-inline:8px}
+      #bfb-panel .sec{padding:12px}
+      #bfb-panel .toolbar{gap:6px}
+      #bfb-panel button.act{padding:7px 9px}
+    }
+    @media(max-width:375px){
+      #bfb-panel .brand{font-size:13.5px}
+      #bfb-panel .tabs{padding:0 4px}
+      #bfb-panel .tab{font-size:12.5px}
+      #bfb-panel .tool-tabs .tab{font-size:12px}
       #bfb-panel .metrics>div{padding:7px}
       #bfb-panel .metrics b{font-size:14px}
       #bfb-panel .bfb-pager>span{width:100%}
+      #bfb-panel .bfb-webdav-fields .pair{grid-template-columns:1fr}
+      #bfb-panel [data-page=cloud] .toolbar button.act{padding-inline:4px}
+      #bfb-panel .snapshot small{font-size:11.5px}
+    }
+    @media(max-width:315px){
+      #bfb-panel .brand-icon{display:none}
+      #bfb-panel .brand{white-space:normal;overflow-wrap:anywhere}
+      #bfb-panel .tabs,#bfb-panel .tool-tabs{grid-template-columns:repeat(3,minmax(0,1fr))}
+      #bfb-panel .tab{padding-block:5px}
+    }
+    @media(max-height:800px){
+      #bfb-panel .bfb-header{padding-block:7px 3px}
+      #bfb-panel .bfb-content{padding-block:9px 8px}
+      #bfb-panel .tool-tabs{margin-top:8px}
+      #bfb-panel [data-page=cloud] .sec{padding-block:11px;margin-bottom:8px}
+      #bfb-panel .bfb-webdav-fields{margin-top:7px;gap:7px}
+      #bfb-panel [data-page=cloud] details.help{margin-top:8px}
+    }
+    @media(max-height:490px){
+      #bfb-panel .bfb-header{padding-block:4px}
+      #bfb-panel .tab{padding-block:5px}
+      #bfb-panel .tool-tabs{margin-top:5px}
+      #bfb-panel .bfb-content{padding-top:6px}
     }
     @media(prefers-reduced-motion:reduce){#bfb-panel,#bfb-panel *,#bfb-panel *::after{transition:none!important}}
   `);
@@ -6402,9 +6368,9 @@
     render(host) {
       host.innerHTML = `
       <section class="sec">
-        <h3>拦截方式</h3>
+        <h3>拦截方式<small>修改自动保存</small></h3>
         ${setting("enabled", "启用拦截", "暂停后保留所有规则。")}
-        ${setting("review", "审查模式", "在首页原位显示命中卡片和原因。其他页面可开启后刷新核对。")}
+        ${setting("review", "审查模式", "首页原位恢复卡片并标注原因，其他页面请刷新。")}
       </section>
       <section class="sec">
         <h3>内容过滤</h3>
@@ -6415,7 +6381,7 @@
       <section class="sec">
         <h3>快捷操作</h3>
         ${setting("rclick", "启用右键菜单", "在卡片上快速屏蔽、拉黑或放行。")}
-        ${setting("invert-shift-rclick", "反转 Shift + 右键", "开启后普通右键显示浏览器菜单，按住 Shift 才显示脚本菜单。")}
+        ${setting("invert-shift-rclick", "反转 Shift + 右键", "开启后，按住 Shift 右键才显示脚本菜单。")}
         ${setting("hoverbtn", "悬停时显示快捷按钮", "显示「拉黑」和「不看这个」。")}
         ${setting("lock-badge", "锁定悬浮按钮", "固定在窗口右下角，文字保持单行。")}
         ${setting("collab", "拉黑联合投稿的所有合作者", "拉黑 UP 主时同时写入账号黑名单。")}
@@ -6465,8 +6431,8 @@
 
   // src/ui/panel/sections/lists.ts
   var BLACK_FIELDS = [
-    { key: "keywords", label: "关键词", placeholder: "例如 开箱 或 /一口气.*看完/", hint: "匹配标题、UP 主名和分区。可用 title:、up:、part: 限定范围。" },
-    { kind: "up", label: "UP 主", hint: "输入 UP 名 或 UID（纯数字自动识别为 UID）；可一次粘贴多条，用逗号或换行分隔。" },
+    { key: "keywords", label: "关键词", placeholder: "例如 开箱 或 /一口气.*看完/", hint: "匹配标题、UP 主名和分区。点“语法”查看限定方式。" },
+    { kind: "up", label: "UP 主", hint: "可粘贴多条，用逗号或换行分隔。" },
     { key: "bvids", label: "BV 号", placeholder: "如：BV1xx411c7XX", hint: "按视频 BV 号精确屏蔽单个视频。" },
     { key: "partitions", label: "视频分区", placeholder: "如：资讯 或 /综艺|娱乐/", hint: "按视频所属的分区名匹配。" }
   ];
@@ -6785,14 +6751,14 @@
       io.innerHTML = `<h3>配置文件</h3>
       <div class="hint">导入时合并规则，使用文件中的过滤开关。导出不含凭据、统计和个人偏好。</div>
       <div class="toolbar"><button class="act" id="bfb-export">${icon("down")}导出配置</button><button class="act ghost" id="bfb-import">${icon("up")}导入配置</button></div>
-      <div class="line-action"><div>分享黑名单<small>导出后可托管到公开网址，供其他人订阅。</small></div>
+      <div class="line-action"><div>分享黑名单<small>上传至公开网址后可供他人订阅。</small></div>
       <button class="act ghost" id="bfb-export-sub">${icon("share", 15)}导出订阅名单</button></div>`;
       host.appendChild(io);
       q(io, "#bfb-export").onclick = () => {
         const blob = new Blob([exportConfig()], { type: "application/json" });
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
-        a.download = `${APP_NAME}-rules-${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}.json`;
+        a.download = `${scriptName}-rules-${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}.json`;
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 2e3);
         toast("已导出规则配置文件");
@@ -6804,7 +6770,7 @@
           const blob = new Blob([exportSubscription(title)], { type: "application/json" });
           const a = document.createElement("a");
           a.href = URL.createObjectURL(blob);
-          a.download = `${APP_NAME}-blocklist-${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}.json`;
+          a.download = `${scriptName}-blocklist-${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}.json`;
           a.click();
           setTimeout(() => URL.revokeObjectURL(a.href), 2e3);
           toast("已导出订阅名单文件，传到公开 URL 后即可被订阅", "success");
@@ -7082,6 +7048,7 @@
   // src/webdav.ts
   var EMPTY_PILIPLUS = { path: "", separate: false, url: "", username: "", password: "" };
   var EMPTY_SETTINGS = { url: "", username: "", password: "" };
+  var BACKUP_DIRS = [scriptName, "biliHoyoFairy-MX703"];
   var WEBDAV_BACKUP_MAX = 2 * 1024 * 1024;
   var REQUEST_TIMEOUT = 3e4;
   function str(v, max) {
@@ -7202,17 +7169,19 @@
     await webDavRequest(settings, webDavBackupUrl(settings), "PUT", body);
   }
   async function downloadWebDavBackup(settings) {
-    const response = await webDavRequest(settings, webDavBackupUrl(settings), "GET", void 0, [404]);
-    if (response.status === 404 && !settings.legacyBackupUrl) throw new Error("远端尚无配置备份，请先点击“立即备份”");
-    const raw = response.status === 404 ? (await webDavRequest(settings, settings.legacyBackupUrl, "GET")).body : response.body;
-    if (raw.length > WEBDAV_BACKUP_MAX) throw new Error("远端备份过大（超过 2MB），已拒绝读取");
-    return raw;
+    const urls = new Set(BACKUP_DIRS.map((dir) => webDavBackupUrl(settings, dir)));
+    if (settings.legacyBackupUrl) urls.add(settings.legacyBackupUrl);
+    for (const url of urls) {
+      const response = await webDavRequest(settings, url, "GET", void 0, [404]);
+      if (response.status !== 404) return response.body;
+    }
+    throw new Error("远端尚无配置备份，请先点击“立即备份”");
   }
-  function webDavBackupDirectory(settings) {
-    return repositoryChildUrl(settings.url, [APP_NAME], true);
+  function webDavBackupDirectory(settings, dir = scriptName) {
+    return repositoryChildUrl(settings.url, [dir], true);
   }
-  function webDavBackupUrl(settings) {
-    return repositoryChildUrl(settings.url, [APP_NAME, "config.json"]);
+  function webDavBackupUrl(settings, dir = scriptName) {
+    return repositoryChildUrl(settings.url, [dir, "config.json"]);
   }
   var PROPFIND_BODY = '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>';
   async function listWebDavDirectory(settings, directory, depth = "1") {
@@ -7247,9 +7216,15 @@
     const root = normalizeWebDavRepositoryUrl(settings.url);
     await requestWebDavAccess(settings);
     const entries3 = await listWebDavDirectory(settings, root);
-    const folder = entries3.find((x) => x.url === webDavBackupDirectory(settings) && x.collection);
-    const backupExists = !!folder && (await listWebDavDirectory(settings, folder.url)).some((x) => x.url === webDavBackupUrl(settings) && !x.collection);
-    return { backupExists, piliPlusFiles: [] };
+    for (const dir of BACKUP_DIRS) {
+      const folder = webDavBackupDirectory(settings, dir);
+      if (!entries3.some((x) => x.url === folder && x.collection)) continue;
+      const file = webDavBackupUrl(settings, dir);
+      if ((await listWebDavDirectory(settings, folder)).some((x) => x.url === file && !x.collection)) {
+        return { backupExists: true, legacy: dir !== scriptName, piliPlusFiles: [] };
+      }
+    }
+    return { backupExists: false, piliPlusFiles: [] };
   }
   async function testPiliPlusConnection(settings, chosen) {
     const connection = piliPlusConnection(settings);
@@ -7266,8 +7241,8 @@
     } catch {
       throw new Error("远端文件不是有效的 JSON");
     }
-    if (!parsed || ![APP_NAME, "biliHoyoFairy"].includes(parsed.app) || !parsed.config || typeof parsed.config !== "object") {
-      throw new Error(`远端文件不是 ${APP_NAME} 配置备份`);
+    if (!parsed || ![...BACKUP_DIRS, "biliHoyoFairy"].includes(parsed.app) || !parsed.config || typeof parsed.config !== "object") {
+      throw new Error(`远端文件不是 ${scriptName} 配置备份`);
     }
     const incoming = sanitizeConfigInput(migrateConfig(structuredClone(parsed.config)));
     NON_PORTABLE.forEach((k) => delete incoming[k]);
@@ -7457,16 +7432,16 @@ ${indent.slice(0, -4)}}`;
         <div class="stat" id="bfb-wd-status" role="status"></div>
         <details class="help"><summary>备份位置与权限</summary>
           <div class="hint" id="bfb-wd-path"></div>
-          <div class="hint">首次备份会自动创建目录。备份不含登录凭据、统计和个人状态。请使用 HTTPS。测试只读，油猴询问时只需允许当前域名。</div>
+          <div class="hint">首次备份自动创建目录。新备份不存在时会从旧目录恢复。备份不含登录凭据、统计和个人状态。请使用 HTTPS。测试只读，油猴询问时只需允许当前域名。</div>
         </details>
       </section>
       <section class="sec">
-        <h3>PiliPlus 名单<small>仅合并 UID</small></h3>
-        <p class="hint">双向均去重追加，保留已有用户和其他设置。视频名单不同步。</p>
+        <h3>PiliPlus 名单<small>双向去重</small></h3>
+        <p class="hint">仅追加缺少的 UID，不同步视频或其他设置。</p>
         <div class="bfb-webdav-fields">
-          <label>配置文件或目录<input type="text" id="bfb-wd-piliplus-path" placeholder="留空自动查找 PiliPlus/" autocomplete="off"></label>
+          <label>仓库内的文件或目录<input type="text" id="bfb-wd-piliplus-path" placeholder="留空自动查找 PiliPlus/" autocomplete="off"></label>
         </div>
-        <div class="hint">相对仓库根目录。只填目录时使用 <code>piliplus_settings_phone.json</code>。</div>
+        <div class="hint">目录下默认读取 <code>piliplus_settings_phone.json</code></div>
         <label class="switch"><span>使用独立 WebDAV 登录<small id="bfb-wd-account-mode"></small></span>
           <input id="bfb-wd-piliplus-separate" type="checkbox" role="switch" aria-label="使用独立 WebDAV 登录" aria-controls="bfb-wd-piliplus-fields"></label>
         <div id="bfb-wd-piliplus-fields" hidden>${fields("bfb-wd-piliplus-")}</div>
@@ -7537,7 +7512,7 @@ ${indent.slice(0, -4)}}`;
       };
       const showPath = (s) => {
         try {
-          path.textContent = s.url.trim() ? `本插件备份：${webDavBackupUrl(s)}` : `本插件备份：仓库/${APP_NAME}/config.json`;
+          path.textContent = s.url.trim() ? `本插件备份：${webDavBackupUrl(s)}` : `本插件备份：仓库/${scriptName}/config.json`;
         } catch {
           path.textContent = "请填写有效的本插件 WebDAV 仓库地址";
         }
@@ -7626,7 +7601,7 @@ ${indent.slice(0, -4)}}`;
         status.textContent = "正在验证仓库。若油猴提示，请允许访问该域名…";
         try {
           const result = await testWebDavConnection(readAndSave());
-          status.textContent = result.backupExists ? "连接成功，已找到本插件备份" : "连接成功，点击“立即备份”自动创建本插件目录和配置文件";
+          status.textContent = result.legacy ? "连接成功，已找到旧版备份，可直接恢复。" : result.backupExists ? "连接成功，已找到脚本备份。" : "连接成功，点击“立即备份”创建备份。";
           toast("WebDAV 连接成功", "success");
         } catch (e) {
           fail(e);
@@ -8528,7 +8503,7 @@ ${r.line}`, {
   function remoteVersion(text2) {
     const head = /^\s*\/\/ ==UserScript==\r?\n([\s\S]*?)\r?\n\/\/ ==\/UserScript==(?:\r?\n|$)/.exec(text2.slice(0, 8192))?.[1];
     const version2 = head?.match(/^\/\/\s+@version[ \t]+(\d+(?:\.\d+){1,3})[ \t]*\r?$/m)?.[1];
-    if (!version2 || head?.match(/^\/\/\s+@name[ \t]+(\S+)/m)?.[1] !== APP_NAME || head?.match(/^\/\/\s+@namespace[ \t]+(\S+)/m)?.[1] !== "https://github.com/MX703DR/biliHF-fork") {
+    if (!version2 || head?.match(/^\/\/\s+@name[ \t]+(\S+)/m)?.[1] !== scriptName || head?.match(/^\/\/\s+@namespace[ \t]+(\S+)/m)?.[1] !== "https://github.com/MX703DR/biliHF-fork") {
       throw new Error("未读到本脚本的有效版本信息");
     }
     return version2;
@@ -8622,19 +8597,22 @@ ${r.line}`, {
   }
 
   // src/ui/panel/navigation.ts
-  var PAGES = [
-    { id: "base", name: "常规设置", group: "过滤设置", tip: "开关和规则自动保存，修改后立即生效。" },
-    { id: "black", name: "视频黑名单", tip: "命中任意规则即可屏蔽。支持关键词和 /正则表达式/。" },
-    { id: "allow", name: "视频白名单", tip: "白名单优先于视频屏蔽规则。" },
-    { id: "api", name: "进阶过滤", tip: "按数据筛选视频，默认只使用页面和本地缓存。" },
-    { id: "comment", name: "评论过滤", tip: "视频和动态下的评论使用独立名单。" },
-    { id: "library", name: "规则与订阅", group: "管理工具", tip: "添加预置规则、管理订阅，或测试匹配效果。" },
-    { id: "batch", name: "批量处理", tip: "本地屏蔽仅影响脚本。拉黑会修改 B 站账号黑名单。" },
-    { id: "backup", name: "本地备份", tip: "用文件迁移规则，或从本机的自动备份恢复。" },
-    { id: "cloud", name: "云端同步", tip: "用 WebDAV 备份脚本配置，或与 PiliPlus 合并屏蔽名单。" },
-    { id: "log", name: "屏蔽记录", group: "活动与维护", tip: "查看本页的拦截原因，放行误拦的 UP 主。" },
-    { id: "health", name: "运行诊断", tip: "检查过滤状态与规则命中情况。" }
+  var FILTER_PAGES = [
+    { id: "base", name: "常规设置", label: "常规" },
+    { id: "black", name: "视频黑名单", label: "黑名单", tip: "命中任一规则即屏蔽，支持关键词和 /正则表达式/。" },
+    { id: "allow", name: "视频白名单", label: "白名单", tip: "白名单优先于视频屏蔽规则。" },
+    { id: "api", name: "进阶过滤", label: "进阶", tip: "默认只使用页面数据和本地缓存。" },
+    { id: "comment", name: "评论过滤", label: "评论", tip: "视频和动态下的评论使用独立名单。" }
   ];
+  var TOOL_PAGES = [
+    { id: "backup", name: "本地备份", label: "备份" },
+    { id: "cloud", name: "云端同步", label: "云同步" },
+    { id: "library", name: "规则与订阅", label: "规则库" },
+    { id: "batch", name: "批量处理", label: "批量", tip: "本地屏蔽仅影响脚本。拉黑会修改 B 站账号黑名单。" },
+    { id: "log", name: "屏蔽记录", label: "记录" },
+    { id: "health", name: "运行诊断", label: "诊断" }
+  ];
+  var PAGES = [...FILTER_PAGES, ...TOOL_PAGES];
   var index = {
     base: [
       ["enabled", "启用拦截", "开关 暂停"],
@@ -8698,7 +8676,7 @@ ${r.line}`, {
     if (!words[0]) return [];
     return PAGES.flatMap((page) => {
       const hits = index[page.id].filter(([, title, aliases]) => {
-        const value = normalize(page.name + title + (aliases || ""));
+        const value = normalize(page.name + page.label + title + (aliases || ""));
         return words.every((w) => value.includes(w));
       });
       return hits.map(([target, title]) => ({ page: page.id, target: "bfb-" + target, title }));
@@ -8736,40 +8714,42 @@ ${r.line}`, {
     p.id = "bfb-panel";
     p.tabIndex = -1;
     p.setAttribute("role", "dialog");
-    p.setAttribute("aria-label", APP_NAME + " 设置");
+    p.setAttribute("aria-label", scriptName + " 设置");
     p.innerHTML = `
     <div class="bfb-header">
-      <span class="brand-icon">${icon("shield", 23)}</span>
-      <div class="brand">${APP_NAME}</div><span class="version">v<span></span></span>
-      <button id="bfb-check-update">${icon("refresh", 15)}检查更新</button>
+      <div class="bfb-heading">
+        <span class="brand-icon">${icon("shield", 21)}</span>
+        <div class="brand">${scriptName}<small><span class="version"></span><span class="page-context"></span></small></div>
+        <button class="icon-btn search-toggle" title="搜索设置 (Ctrl+F)" aria-label="搜索设置" aria-controls="bfb-search">${icon("search", 18)}</button>
+        <button id="bfb-check-update">${icon("refresh", 14)}检查更新</button>
+      </div>
+      <div class="bfb-finder" id="bfb-search" hidden>
+        <label>${icon("search", 16)}<input type="search" placeholder="搜索设置，如右键、WebDAV" aria-label="搜索设置" autocomplete="off"></label>
+        <button class="cancel-search">取消</button>
+      </div>
       <button class="icon-btn x" aria-label="关闭设置面板" title="关闭 (Esc)">${icon("close", 20)}</button>
     </div>
     <div id="bfb-update-result" role="status" hidden></div>
-    <div class="bfb-workspace">
-      <div class="bfb-side">
-        <select class="page-picker" aria-label="选择设置页面"></select>
-        <div class="bfb-finder">${icon("search", 16)}<input placeholder="搜索设置" aria-label="搜索设置" autocomplete="off">
-          <button class="icon-btn" aria-label="清除搜索" hidden>${icon("close", 14)}</button>
-        </div>
-        <nav class="tabs" aria-label="设置分类"></nav>
-      </div>
-      <div class="bfb-content" tabindex="-1">
-        <div class="page-head"><h2></h2><span class="page-context"></span><p></p></div>
-        <div class="bfb-results" hidden></div>
-      </div>
+    <nav class="tabs" aria-label="设置分类"></nav>
+    <nav class="tool-tabs" id="bfb-tools" aria-label="工具分类" hidden></nav>
+    <div class="bfb-content" tabindex="-1">
+      <p class="page-tip" role="status"></p>
+      <div class="bfb-results" hidden></div>
     </div>`;
-    q(p, ".version span").textContent = VERSION;
+    q(p, ".version").textContent = "v" + VERSION;
     bindUpdate(q(p, "#bfb-check-update"), q(p, "#bfb-update-result"));
     q(p, ".x").onclick = closePanel;
-    const side = q(p, ".tabs");
-    const select = q(p, ".page-picker");
-    const input = q(p, ".bfb-finder input");
-    const clear = q(p, ".bfb-finder button");
+    const tabs = q(p, ".tabs");
+    const tools = q(p, ".tool-tabs");
+    const heading = q(p, ".bfb-heading");
+    const finder = q(p, ".bfb-finder");
+    const toggle = q(p, ".search-toggle");
+    const input = q(finder, "input");
+    const cancel = q(finder, "button");
     const content = q(p, ".bfb-content");
     const results = q(p, ".bfb-results");
-    const title = q(content, "h2");
-    const tip = q(content, ".page-head p");
-    const context = q(content, ".page-context");
+    const tip = q(content, ".page-tip");
+    const context = q(heading, ".page-context");
     const groups = {};
     const scroll = /* @__PURE__ */ new Map();
     const ctx = {
@@ -8784,27 +8764,43 @@ ${r.line}`, {
       refreshStats: runStatsRefresh,
       setStatsRefresh
     };
-    for (const page of PAGES) {
-      if ("group" in page) {
-        const section = document.createElement("div");
-        section.className = "nav-label";
-        section.textContent = page.group;
-        side.appendChild(section);
-      }
+    let lastTool = TOOL_PAGES[0].id;
+    function addTab(row, label, title, onClick) {
       const button = document.createElement("button");
       button.className = "tab";
+      button.textContent = label;
+      button.title = title;
+      button.setAttribute("aria-label", title);
+      button.onclick = onClick;
+      row.appendChild(button);
+      return button;
+    }
+    for (const page of PAGES) {
+      const row = FILTER_PAGES.some((t) => t.id === page.id) ? tabs : tools;
+      const button = addTab(row, page.label, page.name, () => navigate(page.id));
       button.dataset.page = page.id;
-      button.innerHTML = icon(page.id) + page.name;
-      button.onclick = () => navigate(page.id);
-      side.appendChild(button);
-      select.add(new Option(page.name, page.id));
       const group = document.createElement("div");
       group.className = "bfb-group";
+      group.setAttribute("aria-label", page.name);
+      group.setAttribute("role", "region");
       group.dataset.page = page.id;
       groups[page.id] = group;
       content.appendChild(group);
     }
-    select.onchange = () => navigate(select.value);
+    const toolsTab = addTab(tabs, "工具", "工具", () => navigate(lastTool));
+    toolsTab.setAttribute("aria-controls", tools.id);
+    const pageTabs = p.querySelectorAll(".tab[data-page]");
+    for (const row of [tabs, tools]) {
+      const buttons = Array.from(row.querySelectorAll("button"));
+      row.onkeydown = (e) => {
+        const i = buttons.indexOf(e.target);
+        if (i < 0 || !["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) return;
+        e.preventDefault();
+        const next = e.key === "Home" ? 0 : e.key === "End" ? buttons.length - 1 : (i + (e.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length;
+        buttons[next].focus({ preventScroll: true });
+        buttons[next].click();
+      };
+    }
     function rememberScroll() {
       if (results.hidden && groups[activeTab].classList.contains("active")) scroll.set(activeTab, content.scrollTop);
     }
@@ -8816,18 +8812,23 @@ ${r.line}`, {
       if (!group.childElementCount) {
         for (const section of SECTIONS) if (section.tab === id) section.render(group, ctx);
       }
-      for (const tab of side.querySelectorAll(".tab")) {
+      const inTools = TOOL_PAGES.some((item) => item.id === id);
+      if (inTools) lastTool = id;
+      tabs.hidden = false;
+      tools.hidden = !inTools;
+      toolsTab.classList.toggle("active", inTools);
+      toolsTab.setAttribute("aria-expanded", String(inTools));
+      for (const tab of pageTabs) {
         const current2 = tab.dataset.page === id;
         tab.classList.toggle("active", current2);
         if (current2) tab.setAttribute("aria-current", "page");
         else tab.removeAttribute("aria-current");
       }
-      select.value = id;
-      title.textContent = page.name;
       context.textContent = pageType();
-      tip.textContent = page.tip;
+      tip.textContent = "tip" in page ? page.tip : "";
       input.value = "";
-      clear.hidden = results.hidden = true;
+      heading.hidden = false;
+      finder.hidden = results.hidden = true;
       results.replaceChildren();
       for (const g of Object.values(groups)) g.classList.toggle("active", g === group);
       if (id === "log") runStatsRefresh();
@@ -8851,18 +8852,26 @@ ${r.line}`, {
         setTimeout(() => anchor.classList.remove("found"), 1500);
       }
     };
+    function openSearch() {
+      heading.hidden = true;
+      finder.hidden = false;
+      input.focus({ preventScroll: true });
+      input.select();
+    }
     function search() {
       if (!input.value.trim()) {
-        navigate(activeTab);
+        if (!groups[activeTab].classList.contains("active")) {
+          navigate(activeTab);
+          openSearch();
+        }
         return;
       }
       rememberScroll();
       const matches = findSettings(input.value);
+      tabs.hidden = tools.hidden = true;
       groups[activeTab].classList.remove("active");
-      results.hidden = clear.hidden = false;
-      title.textContent = "搜索结果";
-      context.textContent = matches.length + " 项";
-      tip.textContent = matches.length ? "选择一项，直接前往对应设置。" : "没有找到设置。试试“右键”、“备份”或“关键词”。";
+      results.hidden = !matches.length;
+      tip.textContent = matches.length ? `找到 ${matches.length} 项设置` : "没有找到设置。试试“右键”、“备份”或“关键词”。";
       results.replaceChildren();
       for (const hit of matches) {
         const button = document.createElement("button");
@@ -8874,9 +8883,10 @@ ${r.line}`, {
       }
       content.scrollTop = 0;
     }
-    clear.onclick = () => {
+    toggle.onclick = openSearch;
+    cancel.onclick = () => {
       navigate(activeTab);
-      input.focus();
+      toggle.focus({ preventScroll: true });
     };
     input.oninput = search;
     input.onkeydown = (e) => {
@@ -8907,12 +8917,13 @@ ${r.line}`, {
       if (!p.classList.contains("open") || document.querySelector(".bfb-modal-back") || e.isComposing) return;
       if (e.key === "Escape" && !document.getElementById("bfb-ctxmenu")) {
         e.stopPropagation();
-        if (!results.hidden) clear.click();
-        else closePanel();
+        if (!finder.hidden) {
+          e.preventDefault();
+          cancel.click();
+        } else closePanel();
       } else if (p.contains(document.activeElement) && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
         e.preventDefault();
-        input.focus();
-        input.select();
+        openSearch();
       }
     }, true);
     document.body.appendChild(p);
@@ -8929,6 +8940,8 @@ ${r.line}`, {
     } else if (page && typeof page === "string") navigate(page);
   }
   function closePanel() {
+    const search = panel?.querySelector(".bfb-finder input");
+    if (search) search.value = "";
     for (const password of panel?.querySelectorAll("input[type=password]") || []) {
       if (password.value) {
         password.value = "";
@@ -8994,7 +9007,7 @@ ${r.line}`, {
     }
     function start() {
       console.log(
-        `%c[${APP_NAME}]%c v${VERSION} 已启动 | 页面:${pageType()} | 拦截:${CONFIG.enabled ? "开" : "关"}${CONFIG.debug ? " | 调试" : ""}`,
+        `%c[${scriptName}]%c v${VERSION} 已启动 | 页面:${pageType()} | 拦截:${CONFIG.enabled ? "开" : "关"}${CONFIG.debug ? " | 调试" : ""}`,
         BADGE + ";font-weight:bold",
         "color:#fb7299"
       );

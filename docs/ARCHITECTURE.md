@@ -7,7 +7,7 @@
 
 ## 1. 一句话
 
-biliHoyoFairy-MX703 是一个净化 B 站推荐流的油猴脚本。源码是 **TypeScript 多模块**（`src/`），经 **esbuild 打包成单文件** `biliHoyoFairy.user.js`（保留原产物文件名与自动更新地址，仓库根，供 Tampermonkey 安装/自动更新）。
+biliHF-fork 是一个净化 B 站推荐流的油猴脚本。esbuild 将 `src/` 下的 TypeScript 模块打包为仓库根目录的 `biliHoyoFairy.user.js`。脚本名称由 `src/meta.js` 的 `scriptName` 统一提供，文件名和油猴更新地址保持不变。
 
 **两层过滤模型**（核心心智）：
 
@@ -82,7 +82,9 @@ src/
 ├─ ui/menu.ts           门面 → ui/menu/{locate,context,hover,shared}.ts
 ├─ hide.ts              隐藏/恢复元素的唯一入口（内联 + 原值存档；文档级 CSS 到不了影子树）
 └─ ui/panel/            设置面板
-   ├─ index.ts          面板外壳：Tab 骨架 + 分区注册表 SECTIONS（数组顺序=显示顺序）+ 开关/重渲
+   ├─ index.ts          400px 面板、顶部导航、搜索、分区按需加载及滚动位置
+   ├─ navigation.ts     顶部标签、工具子页和设置搜索索引
+   ├─ update.ts         用户点击后读取更新地址的脚本头，核对名称、命名空间和版本
    ├─ ctx.ts            分区契约 PanelSection/PanelCtx（叶子：不 import 任何 section，也不 import index）
    └─ sections/*.ts     分区各自成文件：base / lists / advanced / comment / presets / regex-tester / io
                         / backups / webdav / name-list / subscriptions / batch-block / reset / health / rule-health / log
@@ -253,7 +255,7 @@ npm test           # vitest 纯逻辑单测
 - 第三方致谢集中在 README，勿散落代码注释。
 - **安全红线**（0.0.6 起）：`@connect` 只声明已知域（B 站、常见 CDN、坚果云 WebDAV），不留 `*`；其他 WebDAV 域名由管理器按域授权，不因通用性直接授予所有网站权限。配置**导出与导入都剔除 `NON_PORTABLE`**（尤其 `subscriptions`，防分享文件注入自动联网 URL）；订阅/导入的 `/正则/` 受 `MAX_REGEX_LEN` 长度上限保护（防 ReDoS）。
 - **不可信配置必须过 `sanitizeConfigInput`**（0.0.8 起）：导入路径按 `DEFAULT_CONFIG` 的形状清洗，未知键 / 类型不符的值 / 数组里的非字符串元素一律丢弃。它**只用于导入，不用于 `loadConfig`**——`DEFAULT_CONFIG.uidNames` 是 `{}`、`subscriptions` 是 `[]`，拿它们当类型参照会把用户已存的缓存与订阅全部清空。已落盘的坏配置由消费侧的 `match/normalize.ruleLines` 兜底（规则数组的唯一入口）。
-- **WebDAV 凭据隔离**：本插件备份仍只需仓库目录 URL、用户名、密钥，在其下创建 `biliHoyoFairy-MX703/config.json`。PiliPlus 可填仓库内文件路径，目录默认手机 JSON，留空自动识别直接 PiliPlus 目录。默认共用本插件服务，独立登录开关打开后才使用另一套凭据；关闭时隐藏独立字段且不使用其内容。两套地址/凭据/路径只写 `WEBDAV_SETTINGS_KEY`，不进入 CONFIG、普通导出、订阅或备份正文。拒绝越界 href/路径/重定向，多设备自动发现必须手动选择。
+- **WebDAV 凭据隔离**。脚本向仓库中的 `biliHF-fork/config.json` 写入备份。恢复时仅在返回 404 后尝试 `biliHoyoFairy-MX703/config.json` 和更早保存的同仓库文件地址。PiliPlus 可填仓库内文件路径，目录默认手机 JSON，留空自动识别直接 PiliPlus 目录。默认共用脚本服务，打开独立登录后才使用另一套凭据。两套地址、凭据和路径仅存于 `WEBDAV_SETTINGS_KEY`，不进入 CONFIG、普通导出、订阅或备份正文。拒绝越界路径及重定向，自动发现多个设备时需要手动选择。
 - **WebDAV 域名授权**：填写和保存不联网；明确点击“测试连接”后先发无凭据、无 Cookie 的 `PROPFIND Depth:0`，交由脚本管理器处理目标域名权限。探测收到 401/403 只代表可达，随后带凭据的目录读取才判断认证成功；任何网络/权限失败不得继续发认证请求。测试全程只读，不 MKCOL/PUT。网络错误提示实际域名，请求拒绝重定向，插件不代替用户批准管理器权限。
 - **PiliPlus 只合并 UID**：识别 Hive 实际导出的小写 `localcache`，兼容 `localCache`；同时存在时以小写为准但另一字段原样保留。写入前读完整文件，以远端 recommendBlockedMids 去重并末尾追加，只替换其 JSON 文本片段，其他字段连格式/大整数都保持原样。没有新增不 PUT；有 ETag 带 If-Match；不写 BV/AV 或账号 blackMids。旧客户端未导出缓存时明确拒绝同步并提示重新备份。
 - **账号写操作红线**：单条拉黑（右键/悬停）执行前必须二次确认；批量拉黑必须可停止、限速、风控自动退避；`doBlacklistMany` 批量本地屏蔽统一一次 `saveConfig+emitRulesChanged`（勿逐条重扫）。

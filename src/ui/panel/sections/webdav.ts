@@ -33,16 +33,16 @@ export const webdavSection: PanelSection = {
         <div class="stat" id="bfb-wd-status" role="status"></div>
         <details class="help"><summary>备份位置与权限</summary>
           <div class="hint" id="bfb-wd-path"></div>
-          <div class="hint">首次备份会自动创建目录。备份不含登录凭据、统计和个人状态。请使用 HTTPS。测试只读，油猴询问时只需允许当前域名。</div>
+          <div class="hint">首次备份自动创建目录。新备份不存在时会从旧目录恢复。备份不含登录凭据、统计和个人状态。请使用 HTTPS。测试只读，油猴询问时只需允许当前域名。</div>
         </details>
       </section>
       <section class="sec">
-        <h3>PiliPlus 名单<small>仅合并 UID</small></h3>
-        <p class="hint">双向均去重追加，保留已有用户和其他设置。视频名单不同步。</p>
+        <h3>PiliPlus 名单<small>双向去重</small></h3>
+        <p class="hint">仅追加缺少的 UID，不同步视频或其他设置。</p>
         <div class="bfb-webdav-fields">
-          <label>配置文件或目录<input type="text" id="bfb-wd-piliplus-path" placeholder="留空自动查找 PiliPlus/" autocomplete="off"></label>
+          <label>仓库内的文件或目录<input type="text" id="bfb-wd-piliplus-path" placeholder="留空自动查找 PiliPlus/" autocomplete="off"></label>
         </div>
-        <div class="hint">相对仓库根目录。只填目录时使用 <code>piliplus_settings_phone.json</code>。</div>
+        <div class="hint">目录下默认读取 <code>piliplus_settings_phone.json</code></div>
         <label class="switch"><span>使用独立 WebDAV 登录<small id="bfb-wd-account-mode"></small></span>
           <input id="bfb-wd-piliplus-separate" type="checkbox" role="switch" aria-label="使用独立 WebDAV 登录" aria-controls="bfb-wd-piliplus-fields"></label>
         <div id="bfb-wd-piliplus-fields" hidden>${fields('bfb-wd-piliplus-')}</div>
@@ -163,7 +163,8 @@ export const webdavSection: PanelSection = {
       setBusy(true); status.textContent = '正在验证仓库。若油猴提示，请允许访问该域名…';
       try {
         const result = await testWebDavConnection(readAndSave());
-        status.textContent = result.backupExists ? '连接成功，已找到本插件备份' : '连接成功，点击“立即备份”自动创建本插件目录和配置文件';
+        status.textContent = result.legacy ? '连接成功，已找到旧版备份，可直接恢复。'
+          : result.backupExists ? '连接成功，已找到脚本备份。' : '连接成功，点击“立即备份”创建备份。';
         toast('WebDAV 连接成功', 'success');
       } catch (e) { fail(e); } finally { setBusy(false); }
     };

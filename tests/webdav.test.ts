@@ -237,10 +237,10 @@ describe('WebDAV 网络请求', () => {
     requestMock.mockImplementation((opts: any) => {
       methods.push(opts.method);
       expect(new TextDecoder().decode(Uint8Array.from(atob(opts.headers.Authorization.slice(6)), (x) => x.charCodeAt(0)))).toBe('用户:secret');
-      if (opts.method === 'MKCOL') { expect(opts.url).toBe('https://dav.example.com/dav/biliHoyoFairy-MX703/'); opts.onload({ status: 201, responseText: '' }); return true; }
+      if (opts.method === 'MKCOL') { expect(opts.url).toBe('https://dav.example.com/dav/biliHF-fork/'); opts.onload({ status: 201, responseText: '' }); return true; }
       expect(opts.url).toBe(webDavBackupUrl(settings()));
       const body = JSON.parse(opts.data);
-      expect(body.app).toBe('biliHoyoFairy-MX703');
+      expect(body.app).toBe('biliHF-fork');
       expect(JSON.stringify(body)).not.toContain('secret');
       opts.onload({ status: 201, responseText: '' });
       return true;
@@ -270,17 +270,46 @@ describe('WebDAV 网络请求', () => {
     const methods: string[] = [];
     requestMock.mockImplementation((opts: any) => {
       methods.push(opts.method);
-      opts.onload({ status: opts.method === 'MKCOL' ? 405 : opts.method === 'PROPFIND' ? 207 : 204, responseText: opts.method === 'PROPFIND' ? xml([['/dav/biliHoyoFairy-MX703/', true]]) : '' }); return true;
+      opts.onload({ status: opts.method === 'MKCOL' ? 405 : opts.method === 'PROPFIND' ? 207 : 204, responseText: opts.method === 'PROPFIND' ? xml([['/dav/biliHF-fork/', true]]) : '' }); return true;
     });
     await uploadWebDavBackup(settings()); expect(methods).toEqual(['MKCOL', 'PROPFIND', 'PUT']);
   });
   it('MKCOL 405 并且同名是文件时不继续写入', async () => {
-    requestMock.mockImplementation((opts: any) => { expect(opts.method).not.toBe('PUT'); opts.onload({ status: opts.method === 'MKCOL' ? 405 : 207, responseText: xml([['/dav/biliHoyoFairy-MX703', false]]) }); return true; });
+    requestMock.mockImplementation((opts: any) => { expect(opts.method).not.toBe('PUT'); opts.onload({ status: opts.method === 'MKCOL' ? 405 : 207, responseText: xml([['/dav/biliHF-fork', false]]) }); return true; });
     await expect(uploadWebDavBackup(settings())).rejects.toThrow('不是文件夹');
   });
   it('新备份不存在时可只读恢复同仓库旧备份', async () => {
     requestMock.mockImplementation((opts: any) => { expect(opts.method).toBe('GET'); opts.onload({ status: opts.url.endsWith('old.json') ? 200 : 404, responseText: opts.url.endsWith('old.json') ? 'old backup' : '' }); return true; });
     await expect(downloadWebDavBackup({ ...settings(), legacyBackupUrl: settings().url + 'old.json' })).resolves.toBe('old backup');
+  });
+  it('改名前的目录可只读识别和恢复，兼容旧 app 标识', async () => {
+    const old = '/dav/biliHoyoFairy-MX703/';
+    const body = JSON.stringify({ app: 'biliHoyoFairy-MX703', config: { block: { keywords: ['迁移示例'] }, allow: DEFAULT_CONFIG.allow } });
+    requestMock.mockImplementation((opts: any) => {
+      const path = new URL(opts.url).pathname;
+      if (opts.method === 'PROPFIND') {
+        opts.onload({ status: 207, responseText: xml(path === old ? [[old + 'config.json', false]] : [[old, true]]) });
+      } else {
+        expect(opts.method).toBe('GET');
+        opts.onload(path === old + 'config.json' ? { status: 200, responseText: body } : { status: 404 });
+      }
+      return true;
+    });
+    await expect(testWebDavConnection(settings())).resolves.toMatchObject({ backupExists: true, legacy: true });
+    const raw = await downloadWebDavBackup(settings());
+    expect(parseWebDavBackup(raw).block.keywords).toEqual(['迁移示例']);
+    expect(requestMock.mock.calls.slice(-2).map(([opts]) => new URL(opts.url).pathname)).toEqual(['/dav/biliHF-fork/config.json', old + 'config.json']);
+  });
+  it.each([200, 403])('新目录返回 %s 时不再请求旧文件', async status => {
+    requestMock.mockImplementation((opts: any) => {
+      expect(opts.url).toBe(settings().url + 'biliHF-fork/config.json');
+      opts.onload({ status, responseText: 'new backup' });
+      return true;
+    });
+    const download = downloadWebDavBackup(settings());
+    if (status === 200) await expect(download).resolves.toBe('new backup');
+    else await expect(download).rejects.toThrow('拒绝访问');
+    expect(requestMock).toHaveBeenCalledOnce();
   });
 });
 
@@ -429,7 +458,7 @@ describe('PiliPlus 屏蔽用户兼容', () => {
 
 describe('WebDAV 远端备份清洗', () => {
   it('拒绝伪装文件，并剔除订阅等不可移植字段', () => {
-    expect(() => parseWebDavBackup('{"app":"other","config":{}}')).toThrow('不是 biliHoyoFairy-MX703');
+    expect(() => parseWebDavBackup('{"app":"other","config":{}}')).toThrow('不是 biliHF-fork');
     const parsed = parseWebDavBackup(
       JSON.stringify({
         app: 'biliHoyoFairy',

@@ -33,6 +33,8 @@ export interface PiliPlusSettings {
 export const EMPTY_PILIPLUS: PiliPlusSettings = { path: '', separate: false, url: '', username: '', password: '' };
 
 const EMPTY_SETTINGS: WebDavSettings = { url: '', username: '', password: '' };
+// 改名后仅写入新目录。恢复和只读测试先看新目录，再看改名前的备份。
+const BACKUP_DIRS = [APP_NAME, 'biliHoyoFairy-MX703'] as const;
 export const WEBDAV_BACKUP_MAX = 2 * 1024 * 1024;
 const REQUEST_TIMEOUT = 30_000;
 
@@ -171,16 +173,19 @@ export async function uploadWebDavBackup(settings: WebDavSettings): Promise<void
 }
 
 export async function downloadWebDavBackup(settings: WebDavSettings): Promise<string> {
-  const response = await webDavRequest(settings, webDavBackupUrl(settings), 'GET', undefined, [404]);
-  if (response.status === 404 && !settings.legacyBackupUrl) throw new Error('远端尚无配置备份，请先点击“立即备份”');
-  const raw = response.status === 404
-    ? (await webDavRequest(settings, settings.legacyBackupUrl!, 'GET')).body : response.body;
-  if (raw.length > WEBDAV_BACKUP_MAX) throw new Error('远端备份过大（超过 2MB），已拒绝读取');
-  return raw;
+  const urls = new Set(BACKUP_DIRS.map(dir => webDavBackupUrl(settings, dir)));
+  if (settings.legacyBackupUrl) urls.add(settings.legacyBackupUrl);
+  for (const url of urls) {
+    // 仅 404 允许回退。认证失败、文件损坏等问题必须报告，避免意外恢复旧数据。
+    const response = await webDavRequest(settings, url, 'GET', undefined, [404]);
+    if (response.status !== 404) return response.body;
+  }
+  throw new Error('远端尚无配置备份，请先点击“立即备份”');
 }
 
-export function webDavBackupDirectory(settings: WebDavSettings): string { return repositoryChildUrl(settings.url, [APP_NAME], true); }
-export function webDavBackupUrl(settings: WebDavSettings): string { return repositoryChildUrl(settings.url, [APP_NAME, 'config.json']); }
+type BackupDir = typeof BACKUP_DIRS[number];
+export function webDavBackupDirectory(settings: WebDavSettings, dir: BackupDir = APP_NAME): string { return repositoryChildUrl(settings.url, [dir], true); }
+export function webDavBackupUrl(settings: WebDavSettings, dir: BackupDir = APP_NAME): string { return repositoryChildUrl(settings.url, [dir, 'config.json']); }
 const PROPFIND_BODY = '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>';
 async function listWebDavDirectory(settings: WebDavSettings, directory: string, depth = '1') {
   const response = await webDavRequest(settings, directory, 'PROPFIND', PROPFIND_BODY, [], { Depth: depth });
@@ -213,13 +218,19 @@ export async function requestWebDavAccess(settings: WebDavSettings): Promise<voi
   await webDavRequest({ url: root, username: '', password: '' }, root, 'PROPFIND', PROPFIND_BODY, [401, 403], { Depth: '0' });
 }
 /** 只读连接测试；备份时才创建本插件的目录，不写 PiliPlus。 */
-export async function testWebDavConnection(settings: WebDavSettings): Promise<{ backupExists: boolean; piliPlusFiles: PiliPlusFile[] }> {
+export async function testWebDavConnection(settings: WebDavSettings): Promise<{ backupExists: boolean; legacy?: boolean; piliPlusFiles: PiliPlusFile[] }> {
   const root = normalizeWebDavRepositoryUrl(settings.url);
   await requestWebDavAccess(settings);
   const entries = await listWebDavDirectory(settings, root);
-  const folder = entries.find((x) => x.url === webDavBackupDirectory(settings) && x.collection);
-  const backupExists = !!folder && (await listWebDavDirectory(settings, folder.url)).some((x) => x.url === webDavBackupUrl(settings) && !x.collection);
-  return { backupExists, piliPlusFiles: [] }; // 本插件测试只测试自己的服务；PiliPlus 单独只读测试。
+  for (const dir of BACKUP_DIRS) {
+    const folder = webDavBackupDirectory(settings, dir);
+    if (!entries.some(x => x.url === folder && x.collection)) continue;
+    const file = webDavBackupUrl(settings, dir);
+    if ((await listWebDavDirectory(settings, folder)).some(x => x.url === file && !x.collection)) {
+      return { backupExists: true, legacy: dir !== APP_NAME, piliPlusFiles: [] };
+    }
+  }
+  return { backupExists: false, piliPlusFiles: [] }; // 本插件测试只测试自己的服务；PiliPlus 单独只读测试。
 }
 
 export async function testPiliPlusConnection(settings: WebDavSettings, chosen?: string): Promise<{ file: string; remoteCount: number }> {
@@ -239,7 +250,7 @@ export function parseWebDavBackup(raw: string): Record<string, any> {
   } catch {
     throw new Error('远端文件不是有效的 JSON');
   }
-  if (!parsed || ![APP_NAME, 'biliHoyoFairy'].includes(parsed.app) || !parsed.config || typeof parsed.config !== 'object') {
+  if (!parsed || ![...BACKUP_DIRS, 'biliHoyoFairy'].includes(parsed.app) || !parsed.config || typeof parsed.config !== 'object') {
     throw new Error(`远端文件不是 ${APP_NAME} 配置备份`);
   }
   const incoming = sanitizeConfigInput(migrateConfig(structuredClone(parsed.config)));

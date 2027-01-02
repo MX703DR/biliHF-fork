@@ -5,8 +5,8 @@ import type { FieldDef } from '../../field';
 import type { PanelSection } from '../ctx';
 
 const BLACK_FIELDS: FieldDef[] = [
-  { key: 'keywords', label: '关键词', placeholder: '例如 开箱 或 /一口气.*看完/', hint: '匹配标题、UP 主名和分区。可用 title:、up:、part: 限定范围。' },
-  { kind: 'up', label: 'UP 主', hint: '输入 UP 名 或 UID（纯数字自动识别为 UID）；可一次粘贴多条，用逗号或换行分隔。' },
+  { key: 'keywords', label: '关键词', placeholder: '例如 开箱 或 /一口气.*看完/', hint: '匹配标题、UP 主名和分区。点“语法”查看限定方式。' },
+  { kind: 'up', label: 'UP 主', hint: '可粘贴多条，用逗号或换行分隔。' },
   { key: 'bvids', label: 'BV 号', placeholder: '如：BV1xx411c7XX', hint: '按视频 BV 号精确屏蔽单个视频。' },
   { key: 'partitions', label: '视频分区', placeholder: '如：资讯 或 /综艺|娱乐/', hint: '按视频所属的分区名匹配。' },
 ];

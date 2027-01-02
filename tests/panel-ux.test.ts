@@ -2,11 +2,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { banner, version, updateURL } from '../src/meta.js';
 import { checkForUpdate, remoteVersion } from '../src/ui/panel/update';
 import { pageBounds } from '../src/ui/pagination';
-import { findSettings, PAGES } from '../src/ui/panel/navigation';
+import { FILTER_PAGES, TOOL_PAGES, findSettings, PAGES } from '../src/ui/panel/navigation';
 
 describe('手动检查更新', () => {
   afterEach(() => vi.unstubAllGlobals());
   it('沿用脚本的更新地址和安装包，支持两种换行符', () => {
+    expect(banner.match(/^\/\/ @name(?::[\w-]+)? +biliHF-fork$/gm)).toHaveLength(3);
+    expect(updateURL).toBe('https://raw.githubusercontent.com/MX703DR/biliHF-fork/main/biliHoyoFairy.user.js');
     expect(banner).toContain('@updateURL    ' + updateURL);
     expect(banner).toContain('@downloadURL  ' + updateURL);
     expect(remoteVersion(banner)).toBe(version);
@@ -41,6 +43,14 @@ describe('手动检查更新', () => {
 });
 
 describe('设置导航与分页', () => {
+  it('顶部和工具栏的短标签都能搜到对应分区，每个分区只有一个入口', () => {
+    expect(new Set(PAGES.map(page => page.id)).size).toBe(PAGES.length);
+    expect(FILTER_PAGES.length + 1).toBe(6);
+    expect(TOOL_PAGES[0].id).toBe('backup');
+    for (const page of PAGES) {
+      expect(findSettings(page.label).some(hit => hit.page === page.id)).toBe(true);
+    }
+  });
   it('支持全角字母、大小写、跨词搜索和空搜索', () => {
     expect(findSettings('ＰＩＬＩplus')[0].target).toBe('bfb-wd-piliplus-path');
     expect(findSettings('shIFt 右键')[0].page).toBe('base');

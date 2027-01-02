@@ -24,7 +24,7 @@ import { logSection } from './sections/log';
 
 import { icon } from '../icons';
 import { bindUpdate } from './update';
-import { PAGES, findSettings } from './navigation';
+import { FILTER_PAGES, TOOL_PAGES, PAGES, findSettings } from './navigation';
 import type { PageId } from './navigation';
 
 const SECTIONS: PanelSection[] = [
@@ -47,37 +47,39 @@ function buildPanel(): HTMLElement {
   p.setAttribute('aria-label', APP_NAME + ' 设置');
   p.innerHTML = `
     <div class="bfb-header">
-      <span class="brand-icon">${icon('shield', 23)}</span>
-      <div class="brand">${APP_NAME}</div><span class="version">v<span></span></span>
-      <button id="bfb-check-update">${icon('refresh',15)}检查更新</button>
+      <div class="bfb-heading">
+        <span class="brand-icon">${icon('shield', 21)}</span>
+        <div class="brand">${APP_NAME}<small><span class="version"></span><span class="page-context"></span></small></div>
+        <button class="icon-btn search-toggle" title="搜索设置 (Ctrl+F)" aria-label="搜索设置" aria-controls="bfb-search">${icon('search',18)}</button>
+        <button id="bfb-check-update">${icon('refresh',14)}检查更新</button>
+      </div>
+      <div class="bfb-finder" id="bfb-search" hidden>
+        <label>${icon('search',16)}<input type="search" placeholder="搜索设置，如右键、WebDAV" aria-label="搜索设置" autocomplete="off"></label>
+        <button class="cancel-search">取消</button>
+      </div>
       <button class="icon-btn x" aria-label="关闭设置面板" title="关闭 (Esc)">${icon('close',20)}</button>
     </div>
     <div id="bfb-update-result" role="status" hidden></div>
-    <div class="bfb-workspace">
-      <div class="bfb-side">
-        <select class="page-picker" aria-label="选择设置页面"></select>
-        <div class="bfb-finder">${icon('search',16)}<input placeholder="搜索设置" aria-label="搜索设置" autocomplete="off">
-          <button class="icon-btn" aria-label="清除搜索" hidden>${icon('close',14)}</button>
-        </div>
-        <nav class="tabs" aria-label="设置分类"></nav>
-      </div>
-      <div class="bfb-content" tabindex="-1">
-        <div class="page-head"><h2></h2><span class="page-context"></span><p></p></div>
-        <div class="bfb-results" hidden></div>
-      </div>
+    <nav class="tabs" aria-label="设置分类"></nav>
+    <nav class="tool-tabs" id="bfb-tools" aria-label="工具分类" hidden></nav>
+    <div class="bfb-content" tabindex="-1">
+      <p class="page-tip" role="status"></p>
+      <div class="bfb-results" hidden></div>
     </div>`;
-  q(p, '.version span').textContent = VERSION;
+  q(p, '.version').textContent = 'v' + VERSION;
   bindUpdate(q(p, '#bfb-check-update'), q(p, '#bfb-update-result'));
   q(p, '.x').onclick = closePanel;
-  const side = q(p, '.tabs');
-  const select = q<HTMLSelectElement>(p, '.page-picker');
-  const input = q<HTMLInputElement>(p, '.bfb-finder input');
-  const clear = q(p, '.bfb-finder button');
+  const tabs = q(p, '.tabs');
+  const tools = q(p, '.tool-tabs');
+  const heading = q(p, '.bfb-heading');
+  const finder = q(p, '.bfb-finder');
+  const toggle = q(p, '.search-toggle');
+  const input = q<HTMLInputElement>(finder, 'input');
+  const cancel = q(finder, 'button');
   const content = q(p, '.bfb-content');
   const results = q(p, '.bfb-results');
-  const title = q(content, 'h2');
-  const tip = q(content, '.page-head p');
-  const context = q(content, '.page-context');
+  const tip = q(content, '.page-tip');
+  const context = q(heading, '.page-context');
   const groups: PanelGroups = {};
   const scroll = new Map<string, number>();
   const ctx: PanelCtx = {
@@ -89,27 +91,44 @@ function buildPanel(): HTMLElement {
     },
     refreshStats: runStatsRefresh, setStatsRefresh,
   };
-  for (const page of PAGES) {
-    if ('group' in page) {
-      const section = document.createElement('div');
-      section.className = 'nav-label';
-      section.textContent = page.group;
-      side.appendChild(section);
-    }
+  let lastTool: PageId = TOOL_PAGES[0].id;
+  function addTab(row: HTMLElement, label: string, title: string, onClick: () => void) {
     const button = document.createElement('button');
     button.className = 'tab';
+    button.textContent = label;
+    button.title = title;
+    button.setAttribute('aria-label', title);
+    button.onclick = onClick;
+    row.appendChild(button);
+    return button;
+  }
+  for (const page of PAGES) {
+    const row = FILTER_PAGES.some(t => t.id === page.id) ? tabs : tools;
+    const button = addTab(row, page.label, page.name, () => navigate(page.id));
     button.dataset.page = page.id;
-    button.innerHTML = icon(page.id) + page.name;
-    button.onclick = () => navigate(page.id);
-    side.appendChild(button);
-    select.add(new Option(page.name, page.id));
     const group = document.createElement('div');
     group.className = 'bfb-group';
+    group.setAttribute('aria-label', page.name);
+    group.setAttribute('role', 'region');
     group.dataset.page = page.id;
     groups[page.id] = group;
     content.appendChild(group);
   }
-  select.onchange = () => navigate(select.value as PageId);
+  const toolsTab = addTab(tabs, '工具', '工具', () => navigate(lastTool));
+  toolsTab.setAttribute('aria-controls', tools.id);
+  const pageTabs = p.querySelectorAll<HTMLButtonElement>('.tab[data-page]');
+  for (const row of [tabs, tools]) {
+    const buttons = Array.from(row.querySelectorAll('button'));
+    row.onkeydown = e => {
+      const i = buttons.indexOf(e.target as HTMLButtonElement);
+      if (i < 0 || !['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return;
+      e.preventDefault();
+      const next = e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1
+        : (i + (e.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length;
+      buttons[next].focus({ preventScroll: true });
+      buttons[next].click();
+    };
+  }
   function rememberScroll() {
     if (results.hidden && groups[activeTab].classList.contains('active')) scroll.set(activeTab, content.scrollTop);
   }
@@ -122,17 +141,22 @@ function buildPanel(): HTMLElement {
     if (!group.childElementCount) {
       for (const section of SECTIONS) if (section.tab === id) section.render(group, ctx);
     }
-    for (const tab of side.querySelectorAll<HTMLElement>('.tab')) {
+    const inTools = TOOL_PAGES.some(item => item.id === id);
+    if (inTools) lastTool = id;
+    tabs.hidden = false;
+    tools.hidden = !inTools;
+    toolsTab.classList.toggle('active', inTools);
+    toolsTab.setAttribute('aria-expanded', String(inTools));
+    for (const tab of pageTabs) {
       const current = tab.dataset.page === id;
       tab.classList.toggle('active', current);
       if (current) tab.setAttribute('aria-current', 'page'); else tab.removeAttribute('aria-current');
     }
-    select.value = id;
-    title.textContent = page.name;
     context.textContent = pageType();
-    tip.textContent = page.tip;
+    tip.textContent = 'tip' in page ? page.tip : '';
     input.value = '';
-    clear.hidden = results.hidden = true;
+    heading.hidden = false;
+    finder.hidden = results.hidden = true;
     results.replaceChildren();
     for (const g of Object.values(groups)) g.classList.toggle('active', g === group);
     if (id === 'log') runStatsRefresh();
@@ -157,15 +181,23 @@ function buildPanel(): HTMLElement {
     }
   };
 
+  function openSearch() {
+    heading.hidden = true;
+    finder.hidden = false;
+    input.focus({ preventScroll: true });
+    input.select();
+  }
   function search() {
-    if (!input.value.trim()) { navigate(activeTab); return; }
+    if (!input.value.trim()) {
+      if (!groups[activeTab].classList.contains('active')) { navigate(activeTab); openSearch(); }
+      return;
+    }
     rememberScroll();
     const matches = findSettings(input.value);
+    tabs.hidden = tools.hidden = true;
     groups[activeTab].classList.remove('active');
-    results.hidden = clear.hidden = false;
-    title.textContent = '搜索结果';
-    context.textContent = matches.length + ' 项';
-    tip.textContent = matches.length ? '选择一项，直接前往对应设置。' : '没有找到设置。试试“右键”、“备份”或“关键词”。';
+    results.hidden = !matches.length;
+    tip.textContent = matches.length ? `找到 ${matches.length} 项设置` : '没有找到设置。试试“右键”、“备份”或“关键词”。';
     results.replaceChildren();
     for (const hit of matches) {
       const button = document.createElement('button');
@@ -177,7 +209,8 @@ function buildPanel(): HTMLElement {
     }
     content.scrollTop = 0;
   }
-  clear.onclick = () => { navigate(activeTab); input.focus(); };
+  toggle.onclick = openSearch;
+  cancel.onclick = () => { navigate(activeTab); toggle.focus({ preventScroll: true }); };
   input.oninput = search;
   input.onkeydown = e => {
     if (e.isComposing) return;
@@ -201,10 +234,10 @@ function buildPanel(): HTMLElement {
     if (!p.classList.contains('open') || document.querySelector('.bfb-modal-back') || e.isComposing) return;
     if (e.key === 'Escape' && !document.getElementById('bfb-ctxmenu')) {
       e.stopPropagation();
-      if (!results.hidden) clear.click(); else closePanel();
+      if (!finder.hidden) { e.preventDefault(); cancel.click(); } else closePanel();
     } else if (p.contains(document.activeElement) && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
       e.preventDefault();
-      input.focus(); input.select();
+      openSearch();
     }
   }, true);
   document.body.appendChild(p);
@@ -222,6 +255,8 @@ export function openPanel(page?: PageId): void {
   } else if (page && typeof page === 'string') navigate(page);
 }
 function closePanel() {
+  const search = panel?.querySelector<HTMLInputElement>('.bfb-finder input');
+  if (search) search.value = '';
   // 用户刚输入但未保存的密钥不留在已关闭的页面中。
   for (const password of panel?.querySelectorAll<HTMLInputElement>('input[type=password]') || []) {
     if (password.value) { password.value = ''; password.dispatchEvent(new Event('input')); }

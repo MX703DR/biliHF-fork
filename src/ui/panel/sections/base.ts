@@ -13,9 +13,9 @@ export const baseSection: PanelSection = {
   render(host) {
     host.innerHTML = `
       <section class="sec">
-        <h3>拦截方式</h3>
+        <h3>拦截方式<small>修改自动保存</small></h3>
         ${setting('enabled', '启用拦截', '暂停后保留所有规则。')}
-        ${setting('review', '审查模式', '在首页原位显示命中卡片和原因。其他页面可开启后刷新核对。')}
+        ${setting('review', '审查模式', '首页原位恢复卡片并标注原因，其他页面请刷新。')}
       </section>
       <section class="sec">
         <h3>内容过滤</h3>
@@ -26,7 +26,7 @@ export const baseSection: PanelSection = {
       <section class="sec">
         <h3>快捷操作</h3>
         ${setting('rclick', '启用右键菜单', '在卡片上快速屏蔽、拉黑或放行。')}
-        ${setting('invert-shift-rclick', '反转 Shift + 右键', '开启后普通右键显示浏览器菜单，按住 Shift 才显示脚本菜单。')}
+        ${setting('invert-shift-rclick', '反转 Shift + 右键', '开启后，按住 Shift 右键才显示脚本菜单。')}
         ${setting('hoverbtn', '悬停时显示快捷按钮', '显示「拉黑」和「不看这个」。')}
         ${setting('lock-badge', '锁定悬浮按钮', '固定在窗口右下角，文字保持单行。')}
         ${setting('collab', '拉黑联合投稿的所有合作者', '拉黑 UP 主时同时写入账号黑名单。')}

@@ -4,7 +4,7 @@ import { version } from './meta.js';
 // 优先读管理器报告的已安装版本。
 export const VERSION: string =
   (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || version;
-export const APP_NAME = 'biliHoyoFairy-MX703';
+export { scriptName as APP_NAME } from './meta.js';
 
 export const STORE_KEY = 'bfb_config_v2';
 // 存档解析失败时原始内容另存到这里等人工抢救。不带版本号——它本来就没有可信的结构版本。
