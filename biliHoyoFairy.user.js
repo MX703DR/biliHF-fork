@@ -3,7 +3,7 @@
 // @name:zh-CN   biliHF-fork
 // @name:en      biliHF-fork
 // @namespace    https://github.com/MX703DR/biliHF-fork
-// @version      1.5.4
+// @version      1.5.5
 // @description  B站(bilibili/哔哩哔哩)推荐流净化与屏蔽脚本：屏蔽黑流量、引战视频、商业广告与不想看的 UP 主。支持按 标签/UP主/UID/关键词(可正则)/分区/时长/播放量/BV 精准过滤；覆盖首页/热门/排行榜/搜索/播放页/动态/评论区；白名单优先防误伤；右键一键屏蔽/拉黑(同步账号黑名单)；内置预置关键词库与规则订阅。
 // @description:en  Clean up & block the bilibili recommendation feed: hide clickbait, flame-bait, ads and unwanted UP owners. Filter by tag/UP/UID/keyword(regex)/category/duration/views/BV across home, popular, ranking, search, video, dynamic pages and comments; whitelist priority; one-click block synced to the account blacklist; preset keyword library and rule subscriptions.
 // @author       gendu-amd
@@ -34,7 +34,7 @@
 "use strict";
 (() => {
   // src/meta.js
-  var version = "1.5.4";
+  var version = "1.5.5";
   var scriptName = "biliHF-fork";
   var updateURL = "https://raw.githubusercontent.com/MX703DR/biliHF-fork/main/biliHoyoFairy.user.js";
 
@@ -5428,30 +5428,29 @@
   #bfb-ctxmenu {
     position:absolute;left:0;top:0;
     z-index:1;pointer-events:auto;box-sizing:border-box;
-    /* 按最长一行定宽，translate 的百分比跟随菜单实际尺寸，无需同步测量。 */
+    /* 沿用 v1.0.1 的最小宽度和点击区域，只有超出视口时才换行。 */
     transform:translate(clamp(8px,var(--x),var(--bounds-w,100vw) - 100% - 8px),
                         clamp(8px,var(--y),var(--bounds-h,100vh) - 100% - 8px));
-    width:max-content;max-width:min(210px,100% - 16px);max-height:calc(100% - 16px);
-    padding:3px;overflow:auto;overscroll-behavior:contain;user-select:none;
-    color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 20px #0002;
+    width:max-content;min-width:min(210px,100% - 16px);max-width:calc(100% - 16px);max-height:calc(100% - 16px);
+    padding:0;overflow:auto;overscroll-behavior:contain;user-select:none;
+    color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 20px #0002;
   }
   @supports (width:1cqw) {
     :host{container-type:size}
     #bfb-ctxmenu{--bounds-w:100cqw;--bounds-h:100cqh}
   }
   .bfb-ctx-item {
-    appearance:none;display:flex;align-items:center;box-sizing:border-box;gap:7px;cursor:pointer;
-    width:100%;min-width:0;margin:0;padding:5px 7px;border:0;border-radius:4px;
-    font:inherit;font-size:13px;font-weight:500;line-height:18px;text-align:left;
+    appearance:none;display:flex;align-items:center;box-sizing:border-box;gap:5px;cursor:pointer;
+    width:100%;min-width:0;margin:0;padding:10px 14px;border:0;border-radius:0;
+    font:13px/normal system-ui,Arial;text-align:left;
     overflow-wrap:anywhere;white-space:normal;color:inherit;background:none
   }
   .bfb-icon{flex:none;display:block;color:var(--sub);pointer-events:none}
-  .bfb-ctx-item code{font:12px/1 Consolas,ui-monospace,monospace;color:var(--sub)}
+  .bfb-ctx-item code{font:inherit;color:var(--sub)}
   .bfb-ctx-item:is([data-icon="userMinus"],[data-icon="video"],[data-icon="list"]) .bfb-icon{color:var(--blue)}
   .bfb-ctx-item[data-icon="black"] .bfb-icon{color:var(--danger)}
   .bfb-ctx-item:is(:hover,:focus-visible){background:var(--soft)}
   .bfb-ctx-item:focus-visible{outline:1px solid var(--sub);outline-offset:-1px}
-  .ctx-divider{margin:3px 6px;height:1px;background:var(--line)}
 `;
   var overlayHost = null;
   var overlayRoot = null;
@@ -5697,18 +5696,13 @@
     menu.id = "bfb-ctxmenu";
     menu.setAttribute("role", "menu");
     menu.setAttribute("aria-label", "屏蔽操作");
-    const rows = items.map((it, index2) => {
-      if (index2 && it.icon === "base") {
-        const line = document.createElement("div");
-        line.className = "ctx-divider";
-        menu.appendChild(line);
-      }
+    const rows = items.map((it) => {
       const row = document.createElement("button");
       row.type = "button";
       row.setAttribute("role", "menuitem");
       row.className = "bfb-ctx-item";
       row.dataset.icon = it.icon;
-      row.innerHTML = icon(it.icon, 15);
+      row.innerHTML = icon(it.icon, 17);
       const label = document.createElement("span");
       label.textContent = it.bvid ? it.label + " " : it.label;
       if (it.bvid) {

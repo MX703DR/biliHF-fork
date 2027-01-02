@@ -259,19 +259,13 @@ function renderCtxMenu(e: MouseEvent, items: CtxItem[]) {
   menu.id = 'bfb-ctxmenu';
   menu.setAttribute('role', 'menu');
   menu.setAttribute('aria-label', '屏蔽操作');
-  // 保留各场景的操作顺序，屏蔽 UP 与拉黑相邻，仅在设置前分隔。
-  const rows = items.map((it, index) => {
-    if (index && it.icon === 'base') {
-      const line = document.createElement('div');
-      line.className = 'ctx-divider';
-      menu.appendChild(line);
-    }
+  const rows = items.map(it => {
     const row = document.createElement('button');
     row.type = 'button';
     row.setAttribute('role', 'menuitem');
     row.className = 'bfb-ctx-item';
     row.dataset.icon = it.icon;
-    row.innerHTML = icon(it.icon, 15);
+    row.innerHTML = icon(it.icon, 17);
     const label = document.createElement('span');
     label.textContent = it.bvid ? it.label + ' ' : it.label;
     if (it.bvid) {
