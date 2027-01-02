@@ -21,7 +21,7 @@ import { toast } from './ui/toast';
 import { refreshPanelIfOpen } from './ui/hooks';
 import { refreshHomeGrid } from './home-grid';
 import { completeHomeInfo } from './home-feed';
-import { isRestoredHomeReviewCard, noteHomeReviewCard, rememberHomeReviewCard, scheduleHomeReview } from './home-review';
+import { isRestoredHomeReviewCard, rememberHomeReviewCard, scheduleHomeReview } from './home-review';
 
 const countedEls = new WeakMap<Element, string>(); // 节点复用为另一视频时仍要计数
 const recognizedCards = new WeakSet<HTMLElement>();
@@ -106,6 +106,7 @@ function clearVisual(card: HTMLElement) {
 // 审查模式：不隐藏，给卡片打醒目标记 + 原因 + 就地「放行」按钮，便于核对防误伤。
 const reviewKeys = new WeakMap<HTMLElement, string>();
 function markCard(card: HTMLElement, reason: string, info: CardInfo) {
+  if (!card.hasAttribute(ATTR_BLOCKED)) card.setAttribute(ATTR_BLOCKED, '1');
   if (!card.classList.contains('bfb-review')) card.classList.add('bfb-review');
   const key = JSON.stringify([reason, info.bvid, info.uid, info.up, info.title]);
   const old = card.querySelector(':scope > .bfb-tag');
@@ -116,11 +117,12 @@ function markCard(card: HTMLElement, reason: string, info: CardInfo) {
   tag.className = 'bfb-tag';
   const rs = document.createElement('span');
   rs.className = 'rs';
-  rs.textContent = '已判定拦截 · ' + reason;
+  rs.textContent = '拦截 · ' + reason;
+  rs.title = reason;
   tag.appendChild(rs);
   if (info.up || info.uid || info.bvid) {
     const pass = document.createElement('button');
-    pass.textContent = '✅放行';
+    pass.textContent = '放行';
     pass.title = '误伤了？把该 UP 加白名单，永不再拦';
     pass.onclick = (e: MouseEvent) => {
       e.preventDefault();
@@ -199,11 +201,11 @@ function fixParityGutter(box: Element | null): void {
 }
 
 export function blockVideo(card: HTMLElement, reason: string, info: CardInfo): void {
+  rememberHomeReviewCard(card, info);
   if (CONFIG.reviewMode) {
     revealCard(card);
     markCard(card, reason, info);
   } else {
-    rememberHomeReviewCard(card, info);
     // 隐藏统一走 hide.ts：文档级 class 到不了影子树（评论宿主、界面替换类扩展的卡片都在里面），
     // 而直接 removeProperty 恢复会删掉站点自己的 display。详见该文件。
     const cell = cellOf(card) as HTMLElement;
@@ -243,7 +245,6 @@ const processCard = safe('processCard', function (card: HTMLElement, fresh = fal
   }
   if (card.closest(SWIPE_BANNER)) return;
   if (isBilibiliHome() && info.bvid) info = completeHomeInfo(info);
-  if (CONFIG.reviewMode && info.bvid) noteHomeReviewCard(card, info.bvid);
   if (!recognizedCards.has(card)) {
     recognizedCards.add(card);
     health.cardsSeen = Math.max(health.cardsSeen, ++recognizedCount);
@@ -278,7 +279,7 @@ const processCard = safe('processCard', function (card: HTMLElement, fresh = fal
   });
   const known = dataVerdict(info.bvid, info.title, info.uid) || immediateVerdict(info);
   if (known) {
-    if (displayed && known.reason && !CONFIG.reviewMode) rememberHomeReviewCard(card, info);
+    if ((displayed || CONFIG.reviewMode) && known.reason) rememberHomeReviewCard(card, info);
     queueVerdict(known, apply, info);
     return;
   }

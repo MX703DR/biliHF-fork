@@ -23,6 +23,12 @@ const SYNTAX_CHEATSHEET =
 // 记住每个字段的折叠状态（renderPanel 重建时保留）。
 const collapseState: Record<string, boolean> = {};
 
+function fieldKind(id: string) {
+  if (['allow-uids', 'allow-upNames', 'block-up', 'cmt-users'].includes(id)) return 'user';
+  if (id === 'block-bvids') return 'video';
+  if (id.endsWith('keywords') || id === 'cmt-userkw') return 'text';
+  return 'list';
+}
 
 export function renderListField(host: HTMLElement, o: ListFieldOpts): void {
   const model = o.model;
@@ -33,6 +39,8 @@ export function renderListField(host: HTMLElement, o: ListFieldOpts): void {
   };
   const sec = el('div', 'sec field' + (o.isAllow ? ' allow' : ''));
   sec.id = 'bfb-' + o.id;
+  const kind = fieldKind(o.id);
+  sec.dataset.kind = kind;
   const lab = el('button', 'field-head');
   const collapsed = !!collapseState[o.id];
   lab.setAttribute('aria-expanded', String(!collapsed));
@@ -44,7 +52,9 @@ export function renderListField(host: HTMLElement, o: ListFieldOpts): void {
   lt.textContent = o.label;
   const cnt = el('span', 'cnt');
   cnt.textContent = String(model.count() || '');
-  lab.append(lt, cnt, caret);
+  const glyph = el('span', 'field-icon');
+  glyph.innerHTML = icon(kind, 16);
+  lab.append(glyph, lt, cnt, caret);
   sec.appendChild(lab);
   const body = el('div', 'field-body');
   body.style.display = collapsed ? 'none' : 'block';
@@ -93,7 +103,8 @@ export function renderListField(host: HTMLElement, o: ListFieldOpts): void {
   sInput.type = 'text';
   sInput.placeholder = '搜索本列表（支持 /正则/）';
   const sClear = el('button', 'chip-search-x');
-  sClear.textContent = '✕';
+  sClear.innerHTML = icon('close', 15);
+  sClear.setAttribute('aria-label', '清除搜索');
   sClear.title = '清除搜索';
   search.appendChild(sInput);
   search.appendChild(sClear);
@@ -217,6 +228,7 @@ export function renderListField(host: HTMLElement, o: ListFieldOpts): void {
     cnt.textContent = filtering() && total ? `${list.length}/${total}` : String(total || '');
     // 搜索框只在名单长到「找不着」时出现；已经在搜的时候不能因为筛剩几条就把框收走。
     search.style.display = total > LIST_SEARCH_MIN || filtering() ? 'flex' : 'none';
+    sClear.hidden = !query;
     if (!total) {
       renderBar();
       return;
@@ -232,7 +244,20 @@ export function renderListField(host: HTMLElement, o: ListFieldOpts): void {
     shown.forEach((entry) => {
       const chip = el(manage ? 'button' : 'span', 'chip' + (manage && selected.has(entry.key) ? ' sel' : ''));
       const txt = document.createElement('span');
+      txt.className = 'rule-value';
       model.decorate(entry, chip, txt, renderChips);
+      const off = !!entry.path && isRuleDisabled(entry.path, entry.value);
+      const regex = kind !== 'user' && kind !== 'video' && /^(?:(?:title|up|part)\s*:\s*)?\/.*\/[a-z]*$/i.test(entry.value.trim());
+      const uid = entry.uid || o.id === 'allow-uids';
+      if (regex) chip.classList.add('regex');
+      if (off) chip.classList.add('off');
+      const label = off ? '已停用' : regex ? '正则' : uid ? 'UID' : kind === 'user' ? '名称' : '';
+      if (label) {
+        const badge = el('span', 'rule-badge');
+        badge.textContent = label;
+        chip.appendChild(badge);
+      }
+      if (regex || off || kind === 'video' || entry.value.length > 16) chip.classList.add('wide');
       chip.appendChild(txt);
       if (manage) {
         chip.setAttribute('aria-pressed', String(selected.has(entry.key)));
@@ -249,11 +274,9 @@ export function renderListField(host: HTMLElement, o: ListFieldOpts): void {
       } else {
         // 停用：留在名单里、灰显、不参与编译。没有这个中间态，用户只能在「忍着」和「删掉」之间二选一。
         if (entry.path) {
-          const off = isRuleDisabled(entry.path, entry.value);
-          if (off) chip.classList.add('off');
           const t = document.createElement('button');
           t.className = 'chip-toggle';
-          t.textContent = off ? '▶' : '⏸';
+          t.innerHTML = icon(off ? 'play' : 'pause', 15);
           t.title = off ? '重新启用这条规则' : '暂时停用这条规则（保留在名单里，不参与匹配）';
           t.setAttribute('aria-label', (off ? '启用 ' : '停用 ') + entry.value);
           t.onclick = (ev) => {
@@ -264,7 +287,8 @@ export function renderListField(host: HTMLElement, o: ListFieldOpts): void {
           chip.appendChild(t);
         }
         const x = document.createElement('button');
-        x.innerHTML = icon('close', 13);
+        x.className = 'chip-delete';
+        x.innerHTML = icon('close', 15);
         x.setAttribute('aria-label', '删除 ' + entry.value);
         x.title = '删除';
         x.onclick = () => {

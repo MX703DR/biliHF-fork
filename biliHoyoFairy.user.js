@@ -3,7 +3,7 @@
 // @name:zh-CN   biliHF-fork
 // @name:en      biliHF-fork
 // @namespace    https://github.com/MX703DR/biliHF-fork
-// @version      1.2.0
+// @version      1.3.0
 // @description  B站(bilibili/哔哩哔哩)推荐流净化与屏蔽脚本：屏蔽黑流量、引战视频、商业广告与不想看的 UP 主。支持按 标签/UP主/UID/关键词(可正则)/分区/时长/播放量/BV 精准过滤；覆盖首页/热门/排行榜/搜索/播放页/动态/评论区；白名单优先防误伤；右键一键屏蔽/拉黑(同步账号黑名单)；内置预置关键词库与规则订阅。
 // @description:en  Clean up & block the bilibili recommendation feed: hide clickbait, flame-bait, ads and unwanted UP owners. Filter by tag/UP/UID/keyword(regex)/category/duration/views/BV across home, popular, ranking, search, video, dynamic pages and comments; whitelist priority; one-click block synced to the account blacklist; preset keyword library and rule subscriptions.
 // @author       gendu-amd
@@ -33,7 +33,7 @@
 "use strict";
 (() => {
   // src/meta.js
-  var version = "1.2.0";
+  var version = "1.3.0";
   var scriptName = "biliHF-fork";
   var updateURL = "https://raw.githubusercontent.com/MX703DR/biliHF-fork/main/biliHoyoFairy.user.js";
 
@@ -3297,18 +3297,18 @@
     if (!bus || typeof original !== "function" || !Array.isArray(snapshot?.result) || !context.isCurrent()) return Promise.resolve(false);
     return new Promise((resolve) => {
       let finished = false;
-      const restore = () => {
+      const restore2 = () => {
         if (store.querySearchByType === wrapped) store.querySearchByType = original;
       };
       const finish = (replayed) => {
         if (finished) return;
         finished = true;
         clearTimeout(timer);
-        restore();
+        restore2();
         resolve(replayed);
       };
       const wrapped = function(params, ...rest) {
-        restore();
+        restore2();
         if (!context.isCurrent() || params?.search_type !== "video" || params.keyword !== context.keyword || Number(params.page) !== context.page) {
           finish(false);
           return original.apply(this, [params, ...rest]);
@@ -3328,118 +3328,256 @@
 
   // src/home-review.ts
   var entries2 = /* @__PURE__ */ new Map();
+  var templates = /* @__PURE__ */ new Map();
   var restoredCards = /* @__PURE__ */ new WeakSet();
   var isRestoredHomeReviewCard = (card) => restoredCards.has(card);
-  function noteHomeReviewCard(card, bvid) {
-    const entry = entries2.get(bvid);
-    if (entry && card.isConnected && !restoredCards.has(card)) entry.native = card;
+  var cardId = (el) => el.querySelector('a[href*="/video/BV"]')?.getAttribute("href")?.match(/\/video\/(BV[0-9A-Za-z]+)(?=[/?#]|$)/)?.[1];
+  var validId = (id) => /^BV[0-9A-Za-z]+$/.test(id);
+  var dirty = false;
+  var scheduled = false;
+  var reviewing = false;
+  var checkedVersion = -1;
+  var watch;
+  var activeMark;
+  function removeSnapshot(entry) {
+    entry.restored?.remove();
+    entry.replaced?.removeAttribute("data-bfb-replaced");
+    entry.restored = entry.replaced = void 0;
   }
   function pruneHomeReview() {
     for (const [bvid, entry] of entries2) {
-      if (entry.slots[entry.slots.length - 1].parent.isConnected) continue;
-      entry.restored?.remove();
+      if (entry.grid.isConnected) continue;
+      removeSnapshot(entry);
+      templates.delete(bvid);
       entries2.delete(bvid);
     }
   }
-  function videoLink(bvid) {
-    return `a[href*="/video/${bvid}/"],a[href$="/video/${bvid}"],a[href*="/video/${bvid}?"]`;
+  function rememberHomeReviewBatch(grid, { order, hits }) {
+    for (const { info, cover } of hits) {
+      if (!validId(info.bvid)) continue;
+      const old = entries2.get(info.bvid);
+      if (old && old.grid !== grid) {
+        removeSnapshot(old);
+        templates.delete(info.bvid);
+      }
+      const entry = old?.grid === grid ? old : { grid, info, order, index: -1, attempts: 0 };
+      entry.order = order;
+      entry.info = info;
+      entry.cover = cover;
+      entries2.set(info.bvid, entry);
+    }
+    dirty = true;
+    if (activeMark) scheduleHomeReview(activeMark);
   }
   function rememberHomeReviewCard(card, info) {
-    if (!isBilibiliHome() || !(card instanceof HTMLElement) || !card.isConnected || !/^BV[0-9A-Za-z]+$/.test(info.bvid) || !card.querySelector(videoLink(info.bvid)) || restoredCards.has(card)) return;
-    const old = entries2.get(info.bvid);
-    if (old?.slots[0].original === card) return;
+    if (!validId(info.bvid) || !isBilibiliHome() || !(card instanceof HTMLElement) || !card.isConnected || restoredCards.has(card) || cardId(card) !== info.bvid) return;
     const cell = cellOf(card);
-    if (isUnsafeHideTarget(cell)) return;
-    const slots = [];
-    for (let el = card; el?.parentElement; el = el.parentElement) {
-      const parent = el.parentElement;
-      slots.push({
-        original: el,
-        parent,
-        previous: el.previousElementSibling,
-        next: el.nextElementSibling,
-        index: Array.prototype.indexOf.call(parent.children, el)
-      });
-      if (el === cell) break;
+    const grid = cell.parentElement;
+    if (!grid || isUnsafeHideTarget(cell)) return;
+    const old = entries2.get(info.bvid);
+    if (old && old.grid !== grid) {
+      removeSnapshot(old);
+      templates.delete(info.bvid);
     }
-    if (!slots.length) return;
-    old?.restored?.remove();
-    entries2.delete(info.bvid);
-    const template = slots[slots.length - 1].original.cloneNode(true);
-    entries2.set(info.bvid, { info: { ...info }, slots, template, attempted: old?.attempted ?? false });
-    if (entries2.size > 100) {
-      const first = entries2.keys().next().value;
-      entries2.get(first)?.restored?.remove();
-      entries2.delete(first);
+    const entry = old?.grid === grid ? old : { info, grid, order: [], index: -1, attempts: 0 };
+    if (templates.has(info.bvid) && (!CONFIG.reviewMode || entry.native === card)) return;
+    if (CONFIG.reviewMode) entry.native = card;
+    entry.info = { ...info };
+    if (!templates.has(info.bvid)) capMapSet(templates, info.bvid, card.cloneNode(true), 100);
+    if (!entry.order.length) {
+      entry.index = Array.prototype.indexOf.call(grid.children, cell);
+      const order = [];
+      for (let i = Math.max(0, entry.index - 5); i <= entry.index + 5; i++) {
+        const id = grid.children[i] && cardId(grid.children[i]);
+        if (id) order.push(id);
+      }
+      entry.order = order;
     }
+    entries2.set(info.bvid, entry);
+    dirty = true;
   }
-  var scheduled = false;
-  var reviewing = false;
-  function removeSnapshot(entry) {
-    entry.restored?.remove();
-    entry.restored = entry.marked = void 0;
+  function reviewNeighbor(order, id, cells) {
+    const at = order.indexOf(id);
+    if (at < 0) return null;
+    for (let i = at + 1; i < order.length; i++) if (cells.has(order[i])) return { cell: cells.get(order[i]), after: false };
+    for (let i = at - 1; i >= 0; i--) if (cells.has(order[i])) return { cell: cells.get(order[i]), after: true };
+    return null;
+  }
+  function dataCard({ info, cover, grid }) {
+    const card = document.createElement("div");
+    card.className = "bili-video-card bfb-data-card";
+    const link = document.createElement("a");
+    link.href = "/video/" + info.bvid + "/";
+    link.target = "_blank";
+    link.rel = "noopener";
+    const picture = document.createElement("div");
+    picture.className = "bfb-cover";
+    if (typeof cover === "string" && /^(?:https?:)?\/\/i\d+\.hdslb\.com\/bfs\//i.test(cover)) {
+      const image = document.createElement("img");
+      image.loading = "lazy";
+      image.alt = "";
+      const sample = grid.querySelector(".bili-video-card picture img")?.currentSrc;
+      const suffix = sample?.match(/@\d+w_\d+h_1c_!web-home-[\w-]+\.(?:avif|webp)$/)?.[0];
+      const url = cover.replace(/^(?:http:)?\/\//, "https://");
+      image.src = suffix && /\.(?:jpg|png|webp)$/i.test(url) ? url + suffix : url;
+      picture.append(image);
+    }
+    if (info.duration && info.duration > 0) {
+      const duration = document.createElement("span");
+      const seconds = Math.floor(info.duration);
+      const clock = [Math.floor(seconds / 60) % 60, seconds % 60];
+      if (seconds >= 3600) clock.unshift(Math.floor(seconds / 3600));
+      duration.textContent = clock.map((unit) => String(unit).padStart(2, "0")).join(":");
+      picture.append(duration);
+    }
+    const title = document.createElement("strong");
+    title.textContent = info.title || info.bvid;
+    link.append(picture, title);
+    const owner = document.createElement("a");
+    owner.textContent = info.up || info.uid;
+    if (/^\d+$/.test(info.uid)) {
+      owner.href = "https://space.bilibili.com/" + info.uid;
+      owner.target = "_blank";
+      owner.rel = "noopener";
+    }
+    card.append(link, owner);
+    return card;
+  }
+  function restore(entry, reason, mark) {
+    const slot = document.createElement("div");
+    slot.className = "bfb-review-slot";
+    const template = templates.get(entry.info.bvid);
+    const card = template ? template.cloneNode(true) : dataCard(entry);
+    card.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
+    card.removeAttribute("id");
+    card.removeAttribute(ATTR_API);
+    card.removeAttribute("hidden");
+    card.removeAttribute("aria-hidden");
+    for (const prop of ["display", "visibility", "opacity", "pointer-events"]) card.style.removeProperty(prop);
+    card.querySelectorAll(".bfb-tag").forEach((el) => el.remove());
+    card.setAttribute(PROCESSED, "1");
+    card.setAttribute(ATTR_BLOCKED, "1");
+    restoredCards.add(card);
+    cacheCardInfo(card, entry.info);
+    mark(card, reason, entry.info);
+    slot.append(card);
+    entry.attempts++;
+    entry.restored = slot;
+    return slot;
+  }
+  function visible(card, grid) {
+    for (let el = card; el && el !== grid; el = el.parentElement) {
+      const css = getComputedStyle(el);
+      if (css.display === "none" || css.visibility === "hidden" || css.opacity === "0") return false;
+    }
+    return true;
+  }
+  function reconcile(grid, group, mark) {
+    for (const entry of group) entry.replaced?.removeAttribute("data-bfb-replaced");
+    const cards = /* @__PURE__ */ new Map();
+    const cells = /* @__PURE__ */ new Map();
+    for (const card of grid.querySelectorAll(VIDEO_CARD_SELECTOR)) {
+      if (restoredCards.has(card) || card.closest(".recommended-swipe")) continue;
+      const id = cardId(card);
+      if (!id) continue;
+      cards.set(id, card);
+      const cell = cellOf(card);
+      if (cell instanceof HTMLElement && cell.parentElement === grid) cells.set(id, cell);
+    }
+    const missing = [];
+    for (const entry of group) {
+      const id = entry.info.bvid;
+      const card = entry.native = cards.get(id);
+      if (!card && entry.cell?.parentElement === grid && entry.cell.matches(".feed-card,.bili-feed-card") && !entry.cell.querySelector(VIDEO_CARD_SELECTOR) && !entry.cell.textContent?.trim()) cells.set(id, entry.cell);
+      entry.cell = cells.get(id);
+      if (entry.replaced && entry.replaced !== cells.get(id)) removeSnapshot(entry);
+      if (entry.verdict?.version !== ruleVersion) {
+        const verdict = dataVerdict(id, entry.info.title, entry.info.uid) || immediateVerdict(entry.info);
+        entry.verdict = { version: ruleVersion, reason: verdict?.reason ?? null };
+      }
+      const reason = entry.verdict.reason;
+      if (!reason || card && visible(card, grid)) {
+        removeSnapshot(entry);
+        entry.attempts = 0;
+        if (reason && card) mark(card, reason, entry.info);
+      } else if (entry.restored?.firstElementChild?.isConnected) {
+        entry.replaced?.setAttribute("data-bfb-replaced", "");
+        mark(entry.restored.firstElementChild, reason, entry.info);
+        cells.set(id, entry.restored);
+      } else {
+        removeSnapshot(entry);
+        if (entry.attempts < 2) missing.push({ entry, reason });
+      }
+    }
+    for (const { entry, reason } of missing) {
+      const { info, order, index: index2 } = entry;
+      const original = cells.get(info.bvid);
+      const near = reviewNeighbor(order, info.bvid, cells);
+      const anchor = original || (near ? near.after ? near.cell.nextElementSibling : near.cell : grid.children[index2] || grid.querySelector(":scope > .load-more-anchor"));
+      if (original instanceof HTMLElement) {
+        entry.replaced = original;
+        original.setAttribute("data-bfb-replaced", "");
+      }
+      const restored = restore(entry, reason, mark);
+      grid.insertBefore(restored, anchor);
+      cells.set(info.bvid, restored);
+    }
+    watch?.observe(grid, { childList: true });
+    for (const entry of group) {
+      if (!entry.verdict?.reason) continue;
+      if (entry.restored) watch?.observe(entry.restored, { childList: true });
+      if (entry.cell && !entry.native) watch?.observe(entry.cell, { childList: true, subtree: true });
+      for (let el = entry.native; el && el !== grid; el = el.parentElement ?? void 0) {
+        watch?.observe(el, { childList: el !== entry.native, attributes: true, attributeFilter: ["hidden", "style", "class"] });
+      }
+    }
   }
   function scheduleHomeReview(mark) {
-    if (!entries2.size) return;
     if (!CONFIG.enabled || !CONFIG.reviewMode || !isBilibiliHome()) {
+      activeMark = void 0;
+      watch?.disconnect();
       if (!reviewing) return;
       reviewing = false;
       for (const entry of entries2.values()) {
         removeSnapshot(entry);
-        entry.attempted = false;
+        entry.native = entry.cell = void 0;
+        entry.attempts = 0;
       }
       return;
     }
-    reviewing = true;
-    if (scheduled) return;
+    activeMark = mark;
+    if (scheduled || !entries2.size || reviewing && checkedVersion === ruleVersion && !dirty) return;
     scheduled = true;
     requestAnimationFrame(() => {
       scheduled = false;
       if (!CONFIG.enabled || !CONFIG.reviewMode || !isBilibiliHome()) return;
       pruneHomeReview();
-      for (const [bvid, entry] of entries2) {
-        const outer = entry.slots.length - 1;
-        const cell = entry.slots[outer].original;
-        const changed = entry.verdict?.version !== ruleVersion;
-        if (changed) {
-          const verdict = dataVerdict(bvid, entry.info.title, entry.info.uid) || immediateVerdict(entry.info);
-          entry.verdict = { version: ruleVersion, reason: verdict?.reason ?? null };
-        }
-        const reason = entry.verdict?.reason;
-        const originalBack = [entry.native, entry.slots[0].original].some((el) => el?.isConnected && el.querySelector(videoLink(bvid)));
-        if (!reason || originalBack) {
-          removeSnapshot(entry);
-          continue;
-        }
-        if (changed && entry.marked?.isConnected) mark(entry.marked, reason, entry.info);
-        if (entry.attempted) continue;
-        const occupied = cell.isConnected && (cell.matches(VIDEO_CARD_SELECTOR) || cell.querySelector(VIDEO_CARD_SELECTOR));
-        const level = occupied ? outer : entry.slots.findIndex(({ parent: parent2 }) => parent2.isConnected);
-        const slot = entry.slots[level];
-        let template = entry.template;
-        for (let i = outer - 1; i >= level; i--) template = template.children[entry.slots[i].index];
-        const restored = template.cloneNode(true);
-        const card = level === 0 ? restored : restored.querySelector(VIDEO_CARD_SELECTOR);
-        if (!card) continue;
-        for (const el of [restored, ...restored.querySelectorAll("[id], [data-bfb-done], [data-bfb-blocked], .bfb-review")]) {
-          el.removeAttribute("id");
-          el.removeAttribute(PROCESSED);
-          el.removeAttribute(ATTR_BLOCKED);
-          el.removeAttribute(ATTR_API);
-          el.classList.remove("bfb-review");
-        }
-        restored.querySelectorAll(".bfb-tag").forEach((el) => el.remove());
-        card.setAttribute(PROCESSED, "1");
-        restoredCards.add(card);
-        mark(card, reason, entry.info);
-        const { parent, next, previous, index: index2 } = slot;
-        const anchor = occupied && cell.parentElement === parent ? cell : next?.parentElement === parent ? next : previous?.parentElement === parent ? previous.nextElementSibling : parent.children[index2] || null;
-        entry.attempted = true;
-        parent.insertBefore(restored, anchor);
-        entry.restored = restored;
-        entry.marked = card;
+      reviewing = true;
+      checkedVersion = ruleVersion;
+      dirty = false;
+      watch ??= new MutationObserver(() => {
+        dirty = true;
+        if (activeMark) scheduleHomeReview(activeMark);
+      });
+      watch.disconnect();
+      const groups = /* @__PURE__ */ new Map();
+      for (const entry of entries2.values()) {
+        if (!groups.has(entry.grid)) groups.set(entry.grid, []);
+        groups.get(entry.grid).push(entry);
       }
+      for (const [grid, group] of groups) reconcile(grid, group, mark);
     });
+  }
+  function homeReviewSummary() {
+    if (!CONFIG.enabled || !CONFIG.reviewMode || !isBilibiliHome()) return "";
+    let native = 0, restored = 0, missing = 0;
+    for (const entry of entries2.values()) {
+      if (!entry.grid.isConnected || !entry.verdict?.reason) continue;
+      if (entry.restored?.isConnected && visible(entry.restored, entry.grid)) restored++;
+      else if (entry.native?.isConnected && visible(entry.native, entry.grid)) native++;
+      else missing++;
+    }
+    return `首页审查 · 原卡 ${native} · 原位补回 ${restored} · 未显示 ${missing}`;
   }
 
   // src/home-grid.ts
@@ -3462,18 +3600,21 @@
     return changed || nodes;
   }
   var emptyContent = (child) => child == null || Array.isArray(child) && child.every(emptyContent) || child.type === /* @__PURE__ */ Symbol.for("v-cmt") || child.type === /* @__PURE__ */ Symbol.for("v-fgt") && Array.isArray(child.children) && child.children.every(emptyContent);
-  function blocked(item) {
-    if (!CONFIG.enabled || CONFIG.reviewMode) return false;
+  function blocked(item, batch) {
+    if (!CONFIG.enabled || CONFIG.reviewMode && !batch) return false;
     const normalized = normFeedItem(item);
     if (!normalized) return false;
     const info = completeHomeInfo(normalized);
+    if (batch && info.bvid) batch.order.push(info.bvid);
     const v = sourceVerdict(info);
     if (!v?.reason) return false;
+    if (batch && info.bvid) batch.hits.push({ info: v.info, cover: item.pic || item.cover });
+    if (CONFIG.reviewMode) return false;
     health.homeGridFiltered = true;
     recordHomeBlock(v.reason, v.info, "NET");
     return true;
   }
-  function adaptHomeRender(tree, videoTemplate) {
+  function adaptHomeRender(tree, videoTemplate, onBatch) {
     let template = videoTemplate;
     const floorTypes = /* @__PURE__ */ new Set();
     const discover = (node) => {
@@ -3489,9 +3630,14 @@
       }
       if (Array.isArray(node.children)) node.children.forEach(discover);
     };
+    let batch;
     const adapt = (root) => {
+      batch = onBatch && CONFIG.enabled ? { order: [], hits: [] } : void 0;
       if (CONFIG.enabled && !CONFIG.reviewMode) discover(root);
-      return visit(root);
+      const result = visit(root);
+      if (batch?.hits.length) onBatch?.(batch);
+      batch = void 0;
+      return result;
     };
     const visit = (node) => {
       if (Array.isArray(node)) return mapChildren(node, visit);
@@ -3521,7 +3667,7 @@
           list,
           displayItem: list.includes(p.info.displayItem) ? p.info.displayItem : list[0]
         } }, dynamicChildren: null, patchFlag: -2 };
-      } else if (p?.info && !isSkeleton(p) && CARD_NAMES.has(componentName(node.type) || "") && blocked(p.info)) return null;
+      } else if (p?.info && !isSkeleton(p) && CARD_NAMES.has(componentName(node.type) || "") && blocked(p.info, batch)) return null;
       if (Array.isArray(out.children)) {
         const children2 = visit(out.children);
         if (children2 === out.children) return out;
@@ -3581,10 +3727,17 @@
   function attachRender(instance) {
     if (!instance || adapters.has(instance) || typeof instance.render !== "function") return;
     const original = instance.render;
+    const onBatch = (batch) => queueMicrotask(() => {
+      if (instance.isUnmounted) return;
+      const root = instance.subTree?.el;
+      if (!(root instanceof HTMLElement)) return;
+      const grid = root.matches(".container") ? root : root.querySelector(":scope > .container");
+      if (grid?.isConnected) rememberHomeReviewBatch(grid, batch);
+    });
     instance.render = function(...args) {
       const tree = original.apply(this, args);
       try {
-        return adaptHomeRender(tree, nativeVideoTemplate);
+        return adaptHomeRender(tree, nativeVideoTemplate, onBatch);
       } catch (e) {
         logErr("首页渲染适配", e);
         return tree;
@@ -3990,7 +4143,7 @@
       if (running) return true;
       running = true;
       replacingFeeds.add(feed);
-      const restore = beginHomeRefreshLayoutGuard(document);
+      const restore2 = beginHomeRefreshLayoutGuard(document);
       try {
         await replaceNativeWebFeed(feed, {
           reset: resetHomeFeedView,
@@ -4001,7 +4154,7 @@
         if (W.scrollY > 0) W.dispatchEvent(new W.Event("scroll"));
         return true;
       } finally {
-        restore();
+        restore2();
         replacingFeeds.delete(feed);
         running = false;
       }
@@ -4320,6 +4473,7 @@
   }
   var reviewKeys = /* @__PURE__ */ new WeakMap();
   function markCard(card, reason, info) {
+    if (!card.hasAttribute(ATTR_BLOCKED)) card.setAttribute(ATTR_BLOCKED, "1");
     if (!card.classList.contains("bfb-review")) card.classList.add("bfb-review");
     const key = JSON.stringify([reason, info.bvid, info.uid, info.up, info.title]);
     const old = card.querySelector(":scope > .bfb-tag");
@@ -4330,11 +4484,12 @@
     tag.className = "bfb-tag";
     const rs = document.createElement("span");
     rs.className = "rs";
-    rs.textContent = "已判定拦截 · " + reason;
+    rs.textContent = "拦截 · " + reason;
+    rs.title = reason;
     tag.appendChild(rs);
     if (info.up || info.uid || info.bvid) {
       const pass = document.createElement("button");
-      pass.textContent = "✅放行";
+      pass.textContent = "放行";
       pass.title = "误伤了？把该 UP 加白名单，永不再拦";
       pass.onclick = (e) => {
         e.preventDefault();
@@ -4396,11 +4551,11 @@
     applyGutterFix(box);
   }
   function blockVideo(card, reason, info) {
+    rememberHomeReviewCard(card, info);
     if (CONFIG.reviewMode) {
       revealCard(card);
       markCard(card, reason, info);
     } else {
-      rememberHomeReviewCard(card, info);
       const cell = cellOf(card);
       if (cell !== card && !isUnsafeHideTarget(cell)) {
         hiddenCells.set(cell, card);
@@ -4434,7 +4589,6 @@
     }
     if (card.closest(SWIPE_BANNER)) return;
     if (isBilibiliHome() && info.bvid) info = completeHomeInfo(info);
-    if (CONFIG.reviewMode && info.bvid) noteHomeReviewCard(card, info.bvid);
     if (!recognizedCards.has(card)) {
       recognizedCards.add(card);
       health.cardsSeen = Math.max(health.cardsSeen, ++recognizedCount);
@@ -4471,7 +4625,7 @@
     });
     const known = dataVerdict(info.bvid, info.title, info.uid) || immediateVerdict(info);
     if (known) {
-      if (displayed && known.reason && !CONFIG.reviewMode) rememberHomeReviewCard(card, info);
+      if ((displayed || CONFIG.reviewMode) && known.reason) rememberHomeReviewCard(card, info);
       queueVerdict(known, apply, info);
       return;
     }
@@ -4653,6 +4807,10 @@
     health: "M2 12h5l3-8 4 16 3-8h5",
     refresh: "M20 5v5h-5M4 19v-5h5M5 9a8 8 0 0 1 15 1M19 15a8 8 0 0 1-15-1",
     close: "M6 6l12 12M6 18 18 6",
+    pause: "M8 5v14 M16 5v14",
+    play: "M6 4v16l13-8z",
+    video: "M4 4h16v16H4z M10 9v6l5-3z",
+    text: "M4 7V4h16v3 M12 4v16 M8 20h8",
     search: "M17 10A7 7 0 1 1 3 10a7 7 0 1 1 14 0M15 15l6 6",
     chevron: "M9 6l6 6-6 6",
     eye: "M2 12S6 5 12 5s10 7 10 7-4 7-10 7-10-7-10-7z M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
@@ -5563,11 +5721,19 @@
   GM_addStyle(`
     .bfb-gutter-fix > *{margin-right:0 !important}
     /* 首页按断点用 nth-child 隐藏头部尾卡。审查时让完整视频序列参与原网格排版。 */
-    .recommended-container_floor-aside > .container:has(.bfb-review) > .feed-card:has(.bili-video-card){display:block!important}
+    :where(.recommended-container_floor-aside > .container:has(.bfb-review)) > .feed-card:where(:has(.bili-video-card):not([data-bfb-replaced])){display:block!important}
     .bfb-review{outline:2px solid #fb7299 !important;outline-offset:-2px;border-radius:8px;position:relative !important}
-    .bfb-tag{position:absolute;top:6px;left:6px;z-index:9;display:flex;align-items:center;gap:6px;background:rgba(251,114,153,.95);color:#fff;border-radius:8px;padding:3px 6px;font-size:11px;font-family:system-ui,Arial;box-shadow:0 2px 6px rgba(0,0,0,.25)}
-    .bfb-tag .rs{white-space:nowrap;max-width:160px;overflow:hidden;text-overflow:ellipsis}
-    .bfb-tag button{border:none;border-radius:6px;background:#fff;color:#1b7a3d;font-size:11px;padding:2px 6px;cursor:pointer;white-space:nowrap}
+    .bfb-review-slot{display:block!important;min-width:0}
+    .bfb-review-slot>.bfb-review{display:block!important;visibility:visible!important;opacity:1!important}
+    :is(#app,#i_cecream,body) [data-bfb-replaced]{display:none!important}
+    .bfb-data-card .bfb-cover{position:relative;aspect-ratio:16/9;background:#30323a;border-radius:6px;overflow:hidden}
+    .bfb-data-card .bfb-cover img{width:100%;height:100%;object-fit:cover}
+    .bfb-data-card .bfb-cover span{position:absolute;bottom:6px;right:6px;color:#fff;background:#0009;font:500 13px/1.45 system-ui;padding:0 4px;border-radius:4px}
+    .bfb-data-card strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:15px;line-height:1.45;margin:10px 4px 5px}
+    .bfb-data-card>a:last-of-type{display:block;margin:0 4px 6px;font-size:13px;color:var(--text3,#888)}
+    .bfb-tag{position:absolute;top:6px;left:6px;z-index:9;display:flex;align-items:center;gap:6px;max-width:calc(100% - 12px);box-sizing:border-box;background:#862044;color:#fff;border:1px solid #ff94b4;border-radius:7px;padding:3px 5px 3px 8px;font:600 12px/1.5 system-ui,sans-serif;box-shadow:0 2px 8px #0004}
+    .bfb-tag .rs{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .bfb-tag button{border:none;border-radius:4px;background:#fff;color:#146041;font-size:12px;padding:2px 6px;cursor:pointer;white-space:nowrap}
     #bfb-badge{position:fixed;right:18px;bottom:18px;z-index:99999;background:#fb7299;color:#fff;border-radius:24px;padding:8px 14px;font-size:13px;cursor:grab;box-shadow:0 4px 14px rgba(0,0,0,.2);font-family:system-ui,Arial;user-select:none;touch-action:none}
     #bfb-badge.dragging{cursor:grabbing;transition:none}
     #bfb-badge.locked{left:auto!important;top:auto!important;right:18px!important;bottom:18px!important;width:max-content;max-width:calc(100vw - 36px);box-sizing:border-box;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;touch-action:manipulation}
@@ -5578,7 +5744,8 @@
 
     /* 只在脚本表面定义颜色，不影响站点原有主题。 */
     :is(#bfb-panel,#bfb-ctxmenu,#bfb-toasts,.bfb-modal-back){
-      --bg:#f6f7fa;--paper:#fff;--soft:#f3f4f7;--hover:#ebedf2;--line:#e6e8ee;--edge:#d9dce4;
+      --bg:#eef1f6;--paper:#fff;--input:#f9fbfe;--soft:#eef1f6;--hover:#e3e8f1;--line:#dce1e9;--edge:#c2cad8;
+      --blue:#195cb2;--teal:#067268;--violet:#7340b6;--amber:#995308;
       --ink:#222634;--sub:#626979;--muted:#737988;--brand:#cf3566;--accent:#dc3a70;--on:#fff;--tint:#ffedf3;
       --danger:#bf3642;--danger-bg:#fff0f0;--success:#157650;--success-bg:#e6f7ef;--neutral:#768095;
       --glow:rgba(238,69,127,.16);--track:#b7bdca;
@@ -5587,7 +5754,8 @@
     }
     @media(prefers-color-scheme:dark){
       :is(#bfb-panel,#bfb-ctxmenu,#bfb-toasts,.bfb-modal-back){
-        --bg:#17191f;--paper:#21232b;--soft:#2a2d36;--hover:#343844;--line:#333640;--edge:#424754;
+        --bg:#101219;--paper:#1e222d;--input:#141822;--soft:#313746;--hover:#40485a;--line:#343b4b;--edge:#505a70;
+        --blue:#8bc2ff;--teal:#66decb;--violet:#caabff;--amber:#ffc477;
         --ink:#eff1f7;--sub:#b5baca;--muted:#a2a9b9;--brand:#ff93b7;--accent:#ff88ad;--on:#351221;--tint:#422938;
         --danger:#ff989f;--danger-bg:#44272f;--success:#7cdfb4;--success-bg:#203c35;--neutral:#949db0;
         --track:#505664;color-scheme:dark
@@ -5637,15 +5805,15 @@
     #bfb-panel .bfb-finder input{flex:1;height:33px;outline:none}
     #bfb-panel .cancel-search{padding:5px 4px;color:var(--brand);flex:none}
     #bfb-panel :is(.tabs,.tool-tabs){display:grid;grid-template-columns:repeat(6,minmax(0,1fr));align-items:center;flex:none}
-    #bfb-panel .tabs{padding:0 7px;background:var(--paper);border-bottom:1px solid var(--line)}
-    #bfb-panel .tab{position:relative;white-space:nowrap;color:var(--sub);font-size:13.5px;padding:8px 0 10px;border:0}
+    #bfb-panel .tabs{padding:1px 9px 9px;background:var(--paper);border-bottom:1px solid var(--line)}
+    #bfb-panel .tab{position:relative;white-space:nowrap;color:var(--sub);font-size:13.5px;padding:6px 0;border:0}
     #bfb-panel .tab:hover{color:var(--ink);background:var(--soft)}
     #bfb-panel .tab.active{color:var(--brand);font-weight:650}
-    #bfb-panel .tabs .active::after{content:"";position:absolute;bottom:-1px;left:24%;right:24%;height:3px;border-radius:3px;background:var(--accent)}
+    #bfb-panel .tabs .tab.active{background:var(--accent);color:var(--on)}
     #bfb-panel .tool-tabs{padding:3px;margin:10px 11px 0;background:var(--soft);border-radius:10px}
     #bfb-panel .tool-tabs .tab{font-size:12.5px;padding:6px 0;border-radius:7px}
     #bfb-panel .tool-tabs .tab:hover{background:var(--hover)}
-    #bfb-panel .tool-tabs .active,#bfb-panel .tool-tabs .active:hover{background:var(--paper);box-shadow:0 1px 4px #0002}
+    #bfb-panel .tool-tabs .active,#bfb-panel .tool-tabs .active:hover{background:var(--paper);color:var(--brand);box-shadow:0 1px 4px #0002,inset 0 0 0 1px var(--accent)}
     #bfb-panel .bfb-content{flex:1;min-height:0;min-width:0;padding:11px 11px 18px;overflow:auto;overscroll-behavior:contain;outline:0;overflow-anchor:none}
     #bfb-panel .page-tip:not(:empty){margin:0 3px 9px;font-size:12.5px;color:var(--sub)}
     #bfb-panel .bfb-group{display:none}
@@ -5688,7 +5856,7 @@
     #bfb-panel #bfb-api-body .switch{padding:11px 0}
     #bfb-panel :is(input:not([type=checkbox]),textarea,select){
       max-width:100%;min-width:0;box-sizing:border-box;border:1px solid var(--edge);border-radius:8px;
-      background:var(--paper);padding:8px 10px;color:var(--ink);font-size:13px;font-weight:400;width:100%;line-height:1.45
+      background:var(--input);padding:8px 10px;color:var(--ink);font-size:13px;font-weight:400;width:100%;line-height:1.45
     }
     #bfb-panel :is(input:not([type=checkbox]),textarea,select):focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--glow);outline:0}
     #bfb-panel .bfb-finder input:not([type=checkbox]),#bfb-panel .bfb-finder input:not([type=checkbox]):focus{background:none;border:none;box-shadow:none;padding:0}
@@ -5735,30 +5903,47 @@
     #bfb-panel details summary:hover{color:var(--brand)}
     #bfb-panel details.maintenance summary{color:var(--danger);font-size:14px}
 
-    #bfb-panel .field-head{display:flex;align-items:center;justify-content:flex-start;width:100%;gap:9px;padding:0;border:0;font-size:15px;text-align:left;font-weight:650}
-    #bfb-panel .field-head:hover{color:var(--brand)}
+    #bfb-panel .field{--tone:var(--violet);padding:0;container-type:inline-size}
+    #bfb-panel .field[data-kind=text]{--tone:var(--blue)}
+    #bfb-panel .field[data-kind=user]{--tone:var(--teal)}
+    #bfb-panel .field[data-kind=video]{--tone:var(--amber)}
+    #bfb-panel .field.allow{--tone:var(--success)}
+    #bfb-panel .field-head{display:flex;align-items:center;justify-content:flex-start;width:100%;gap:8px;padding:10px 12px;border:0;font-size:15px;text-align:left;font-weight:650;border-radius:11px;background:color-mix(in srgb,var(--tone) 9%,var(--paper))}
+    #bfb-panel .field-head[aria-expanded=true]{border-radius:11px 11px 0 0;border-bottom:1px solid var(--line)}
+    #bfb-panel .field-head:hover{color:var(--tone)}
+    #bfb-panel .field-icon{display:grid;place-items:center;width:24px;height:24px;color:var(--tone);background:var(--paper);border-radius:7px}
+    #bfb-panel .field-icon .bfb-icon{stroke-width:2.2}
     #bfb-panel .field-head .caret{margin-left:auto;color:var(--sub);transition:transform .15s}
     #bfb-panel .field-head[aria-expanded=true] .caret{transform:rotate(90deg)}
-    #bfb-panel .field-head .cnt{font-size:12px;border-radius:8px;padding:1px 8px;background:var(--soft);color:var(--sub);font-weight:550}
+    #bfb-panel .field-head .cnt{font-size:12px;border-radius:12px;padding:1px 8px;background:var(--paper);color:var(--tone);font-weight:650}
     #bfb-panel .cnt:empty{display:none}
-    #bfb-panel .field-body{margin-top:12px}
+    #bfb-panel .field-body{padding:12px}
     #bfb-panel :is(.addrow,.chip-search){display:flex;gap:7px;min-width:0;align-items:stretch}
     #bfb-panel :is(.addrow,.chip-search) input{flex:1}
-    #bfb-panel .list-tools{justify-content:space-between;margin-top:10px}
+    #bfb-panel .list-tools{justify-content:space-between;margin-top:10px;border-top:1px solid var(--line);padding-top:10px}
     #bfb-panel .list-tools:has(.chip-bar:empty){display:none}
     #bfb-panel .chip-search{flex:1 1 152px}
     #bfb-panel .chip-search input:not([type=checkbox]){padding:5px 10px}
     #bfb-panel .chip-bar{gap:5px}
-    #bfb-panel .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
-    #bfb-panel .chip{display:inline-flex;max-width:100%;gap:2px;padding:3px 5px 3px 10px;align-items:center;
-      border-radius:8px;color:var(--ink);background:var(--soft);border:1px solid var(--line);font-size:13px;line-height:1.5}
-    #bfb-panel .chip>span{min-width:0;overflow-wrap:anywhere}
-    #bfb-panel .chip button{padding:2px 4px;flex:none;color:var(--sub);height:22px;font-size:11px}
-    #bfb-panel .chip button:hover{background:var(--paper);color:var(--brand)}
-    #bfb-panel .chip-toggle{margin-left:3px}
-    #bfb-panel .chip.uidchip:before{content:"UID";color:var(--sub);font-size:10px;margin-right:4px;font-weight:600}
-    #bfb-panel .chip.off>span{color:var(--muted);text-decoration:line-through}
-    #bfb-panel .allow .chip:not(.off){color:var(--success);background:var(--success-bg)}
+    #bfb-panel .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+    #bfb-panel .chips:empty{display:none}
+    #bfb-panel .chips :is(.wide,.empty){flex-basis:100%}
+    #bfb-panel .chip{display:flex;flex:1 1 calc(50% - 3px);min-width:0;gap:1px;padding:3px 3px 3px 8px;align-items:center;text-align:left;
+      border-radius:8px;color:var(--ink);background:color-mix(in srgb,var(--tone) 11%,var(--paper));border:1px solid color-mix(in srgb,var(--tone) 32%,var(--paper));font-size:13px;line-height:1.45}
+    #bfb-panel .chip.regex{--tone:var(--violet)}
+    #bfb-panel .chip .rule-value{flex:1;min-width:0;overflow-wrap:anywhere;margin-right:3px}
+    #bfb-panel .chip .rule-badge{color:var(--tone);font-size:10px;font-weight:700;white-space:nowrap;margin-right:4px}
+    #bfb-panel .chip.regex .rule-badge,#bfb-panel .chip.off .rule-badge{padding:1px 5px;font-size:11px;background:var(--paper);border-radius:5px}
+    #bfb-panel .chip button{padding:0;flex:none;width:23px;height:24px;border:0;border-radius:5px;color:var(--sub)}
+    #bfb-panel .chip button.chip-toggle{color:var(--tone)}
+    #bfb-panel .chip-toggle .bfb-icon{stroke-width:2.8}
+    #bfb-panel .chip button.chip-delete{color:var(--danger)}
+    #bfb-panel .chip .chip-toggle:hover{color:var(--ink);background:var(--paper)}
+    #bfb-panel .chip .chip-delete:hover{background:var(--danger-bg);box-shadow:inset 0 0 0 1px var(--danger)}
+    #bfb-panel .chip.off{--tone:var(--sub);border:1px dashed var(--edge);background:var(--bg)}
+    #bfb-panel .chip.off .rule-value{color:var(--muted);text-decoration:line-through}
+    #bfb-panel .chip.off .chip-toggle{color:var(--success);background:var(--success-bg)}
+    @container (max-width:325px){#bfb-panel .chip{flex-basis:100%}}
     #bfb-panel .chip[aria-pressed]{padding:5px 9px}
     #bfb-panel .chip[aria-pressed]:hover{border-color:var(--brand)}
     #bfb-panel .chip.sel[aria-pressed=true]{color:var(--brand);border-color:var(--brand);background:var(--tint)}
@@ -5832,13 +6017,13 @@
       #bfb-panel .bfb-header{padding-inline:10px 7px}
       #bfb-panel .bfb-content{padding-inline:8px}
       #bfb-panel .tool-tabs{margin-inline:8px}
-      #bfb-panel .sec{padding:12px}
+      #bfb-panel .sec:not(.field){padding:12px}
       #bfb-panel .toolbar{gap:6px}
       #bfb-panel button.act{padding:7px 9px}
     }
     @media(max-width:375px){
       #bfb-panel .brand{font-size:13.5px}
-      #bfb-panel .tabs{padding:0 4px}
+      #bfb-panel .tabs{padding:0 4px 6px}
       #bfb-panel .tab{font-size:12.5px}
       #bfb-panel .tool-tabs .tab{font-size:12px}
       #bfb-panel .metrics>div{padding:7px}
@@ -6033,6 +6218,12 @@
   // src/ui/field/list.ts
   var SYNTAX_CHEATSHEET = "<b>规则语法速查</b><br>· <code>原神</code> —— 普通词，<b>包含</b>即命中，忽略大小写与全角半角<br>· <code>/震惊.*竟然/</code> —— 以 <code>/</code> 包裹为<b>正则</b>，可加 <code>/…/i</code> 等标志<br>· <code>title:原神</code> / <code>up:营销号</code> / <code>part:资讯</code> —— 只匹配 标题 / UP 名 / 分区（不写前缀 = 三者都匹配）<br>· <code>原神 鸣潮</code> —— 仅「组合标签」字段：<b>同时</b>含这一组全部标签才屏蔽<br>· 一次可粘贴多条，用<b>换行</b>或<b>逗号</b>分隔；以 <code>/</code> 开头的行整行保留，不会被逗号拆断<br>· 可在「规则与订阅」中使用正则测试器。";
   var collapseState = {};
+  function fieldKind(id) {
+    if (["allow-uids", "allow-upNames", "block-up", "cmt-users"].includes(id)) return "user";
+    if (id === "block-bvids") return "video";
+    if (id.endsWith("keywords") || id === "cmt-userkw") return "text";
+    return "list";
+  }
   function renderListField(host, o) {
     const model = o.model;
     const el = (t, c) => {
@@ -6042,6 +6233,8 @@
     };
     const sec = el("div", "sec field" + (o.isAllow ? " allow" : ""));
     sec.id = "bfb-" + o.id;
+    const kind = fieldKind(o.id);
+    sec.dataset.kind = kind;
     const lab = el("button", "field-head");
     const collapsed = !!collapseState[o.id];
     lab.setAttribute("aria-expanded", String(!collapsed));
@@ -6051,7 +6244,9 @@
     lt.textContent = o.label;
     const cnt = el("span", "cnt");
     cnt.textContent = String(model.count() || "");
-    lab.append(lt, cnt, caret);
+    const glyph = el("span", "field-icon");
+    glyph.innerHTML = icon(kind, 16);
+    lab.append(glyph, lt, cnt, caret);
     sec.appendChild(lab);
     const body = el("div", "field-body");
     body.style.display = collapsed ? "none" : "block";
@@ -6096,7 +6291,8 @@
     sInput.type = "text";
     sInput.placeholder = "搜索本列表（支持 /正则/）";
     const sClear = el("button", "chip-search-x");
-    sClear.textContent = "✕";
+    sClear.innerHTML = icon("close", 15);
+    sClear.setAttribute("aria-label", "清除搜索");
     sClear.title = "清除搜索";
     search.appendChild(sInput);
     search.appendChild(sClear);
@@ -6113,7 +6309,7 @@
     let query = "";
     const selected = /* @__PURE__ */ new Set();
     let visCache = null;
-    const visible = () => {
+    const visible2 = () => {
       if (!visCache) visCache = filterBy(model.entries(), query, (e) => model.texts ? model.texts(e) : [String(e.value)]);
       return visCache;
     };
@@ -6140,11 +6336,11 @@
         return;
       }
       mk(filtering() ? "全选匹配" : "全选所有页", () => {
-        visible().forEach((e) => selected.add(e.key));
+        visible2().forEach((e) => selected.add(e.key));
         syncSelection();
       });
       mk("反选", () => {
-        visible().forEach((e) => selected.has(e.key) ? selected.delete(e.key) : selected.add(e.key));
+        visible2().forEach((e) => selected.has(e.key) ? selected.delete(e.key) : selected.add(e.key));
         syncSelection();
       });
       mk(`删除所选(${selected.size})`, async () => {
@@ -6152,14 +6348,14 @@
           toast("未勾选任何项");
           return;
         }
-        const entries3 = visible().filter((e) => selected.has(e.key));
+        const entries3 = visible2().filter((e) => selected.has(e.key));
         if (!await confirmModal(`将删除选中的 ${entries3.length} 条${o.label}，包括其他页的选择。此操作不可撤销。`, { title: "删除所选规则", okText: "删除", danger: true })) return;
         const n = removeEntries(entries3);
         selected.clear();
         renderChips();
         toast(`已删除 ${n} 条`);
       }, true);
-      const vis = visible();
+      const vis = visible2();
       mk(filtering() ? `删除匹配(${vis.length})` : "清空", () => {
         if (!model.count()) return;
         if (filtering()) {
@@ -6189,7 +6385,7 @@
     const syncSelection = () => {
       const nodes = chips.querySelectorAll(".chip");
       let i = 0;
-      for (const e of pages.slice(visible())) {
+      for (const e of pages.slice(visible2())) {
         const node = nodes[i++];
         if (node) {
           node.classList.toggle("sel", selected.has(e.key));
@@ -6202,10 +6398,11 @@
       invalidateVis();
       chips.innerHTML = "";
       const total = model.count();
-      const list = visible();
+      const list = visible2();
       const shown = pages.slice(list);
       cnt.textContent = filtering() && total ? `${list.length}/${total}` : String(total || "");
       search.style.display = total > LIST_SEARCH_MIN || filtering() ? "flex" : "none";
+      sClear.hidden = !query;
       if (!total) {
         renderBar();
         return;
@@ -6221,7 +6418,20 @@
       shown.forEach((entry) => {
         const chip = el(manage ? "button" : "span", "chip" + (manage && selected.has(entry.key) ? " sel" : ""));
         const txt = document.createElement("span");
+        txt.className = "rule-value";
         model.decorate(entry, chip, txt, renderChips);
+        const off = !!entry.path && isRuleDisabled(entry.path, entry.value);
+        const regex = kind !== "user" && kind !== "video" && /^(?:(?:title|up|part)\s*:\s*)?\/.*\/[a-z]*$/i.test(entry.value.trim());
+        const uid = entry.uid || o.id === "allow-uids";
+        if (regex) chip.classList.add("regex");
+        if (off) chip.classList.add("off");
+        const label = off ? "已停用" : regex ? "正则" : uid ? "UID" : kind === "user" ? "名称" : "";
+        if (label) {
+          const badge = el("span", "rule-badge");
+          badge.textContent = label;
+          chip.appendChild(badge);
+        }
+        if (regex || off || kind === "video" || entry.value.length > 16) chip.classList.add("wide");
         chip.appendChild(txt);
         if (manage) {
           chip.setAttribute("aria-pressed", String(selected.has(entry.key)));
@@ -6236,11 +6446,9 @@
           };
         } else {
           if (entry.path) {
-            const off = isRuleDisabled(entry.path, entry.value);
-            if (off) chip.classList.add("off");
             const t = document.createElement("button");
             t.className = "chip-toggle";
-            t.textContent = off ? "▶" : "⏸";
+            t.innerHTML = icon(off ? "play" : "pause", 15);
             t.title = off ? "重新启用这条规则" : "暂时停用这条规则（保留在名单里，不参与匹配）";
             t.setAttribute("aria-label", (off ? "启用 " : "停用 ") + entry.value);
             t.onclick = (ev) => {
@@ -6251,7 +6459,8 @@
             chip.appendChild(t);
           }
           const x = document.createElement("button");
-          x.innerHTML = icon("close", 13);
+          x.className = "chip-delete";
+          x.innerHTML = icon("close", 15);
           x.setAttribute("aria-label", "删除 " + entry.value);
           x.title = "删除";
           x.onclick = () => {
@@ -6370,7 +6579,7 @@
       <section class="sec">
         <h3>拦截方式<small>修改自动保存</small></h3>
         ${setting("enabled", "启用拦截", "暂停后保留所有规则。")}
-        ${setting("review", "审查模式", "首页原位恢复卡片并标注原因，其他页面请刷新。")}
+        ${setting("review", "审查模式", "在首页原位显示本脚本拦截的视频和命中原因。其他页面请刷新。")}
       </section>
       <section class="sec">
         <h3>内容过滤</h3>
@@ -8135,13 +8344,21 @@ ${indent.slice(0, -4)}}`;
   };
 
   // src/ui/panel/sections/health.ts
+  function homeTools() {
+    if (!isBilibiliHome()) return "";
+    const tools = [];
+    if (typeof unsafeWindow !== "undefined" && "bilibiliEvolved" in unsafeWindow) tools.push("Bilibili Evolved");
+    if (document.querySelector("style#defHome")) tools.push("哔哩哔哩屏蔽增强器");
+    return tools.length ? "同时检测到 " + tools.join("、") + "。审查仅恢复本脚本命中的视频。" : "";
+  }
   var healthSection = {
     tab: "health",
     render(host) {
       const sec = document.createElement("div");
       sec.className = "sec";
       sec.innerHTML = `<h3>运行自检<button class="act ghost" id="bfb-health-refresh">刷新</button></h3>
-      <div class="metrics"></div><div id="bfb-health-warn" role="status"></div>
+      <div class="metrics"></div><div class="hint" id="bfb-review-summary"></div>
+      <div class="hint" id="bfb-home-tools"></div><div id="bfb-health-warn" role="status"></div>
       <details class="help"><summary>接口与耗时详情</summary>
         <div class="stat" id="bfb-health-sum"></div>
         <div id="bfb-health-timing"></div>
@@ -8153,6 +8370,11 @@ ${indent.slice(0, -4)}}`;
       const refresh = () => {
         q(sec, ".metrics").innerHTML = `<div>识别卡片<b>${health.cardsSeen}</b></div><div>首屏项目<b>${health.initialItems}</b></div><div>推荐请求<b>${health.feedMatched}</b></div>`;
         sumEl.textContent = healthSummary();
+        for (const [id, text2] of [["#bfb-review-summary", homeReviewSummary()], ["#bfb-home-tools", homeTools()]]) {
+          const el = q(sec, id);
+          el.hidden = !text2;
+          el.textContent = text2;
+        }
         const t = timingReport();
         timeEl.innerHTML = t.length ? "<h4>耗时采样</h4>" + t.map((x) => `<div class="stat">${escapeHtml(x)}</div>`).join("") + '<div class="hint">「共」是累计，「峰」是单次最慢——卡顿看峰值，写放大看次数。关闭调试模式即清零。</div>' : "";
         const b = CONFIG.block;

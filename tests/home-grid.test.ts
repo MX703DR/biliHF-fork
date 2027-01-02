@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { CONFIG, DEFAULT_CONFIG } from '../src/config';
 import { rebuildRules } from '../src/match/engine';
 import { adaptHomeRender, resetHomeComponentTree } from '../src/home-grid';
+import { reviewNeighbor, type ReviewBatch } from '../src/home-review';
 import { recordHomeBlock, resetHomeCounts, sessionBlocked } from '../src/stats';
 import { normFeedItem } from '../src/cardinfo';
 const video = { name: 'BiliVideoCard' };
@@ -12,6 +13,45 @@ const floorBone = () => node(floor, { skeleton: '' });
 const anchor = () => node('div', { class: 'load-more-anchor', ref: 'observer' }, [floorBone()]);
 beforeEach(() => { Object.assign(CONFIG, structuredClone(DEFAULT_CONFIG)); rebuildRules(); });
 describe('首页渲染模型适配', () => {
+  it('只从实际渲染的插槽保留拦截前顺序，同时覆盖 BV、UID 与点赞率', () => {
+    CONFIG.block.bvids.push('BV1manual');
+    CONFIG.block.uids.push('441');
+    CONFIG.block.spamLikeRatio = 1;
+    CONFIG.block.spamMinViews = 10;
+    rebuildRules();
+    const feed = (bvid: string, mid = 88, like = 15000) => node({ __name: 'FeedCard' }, {
+      info: { bvid, title: bvid, owner: { mid }, stat: { view: 250000, like }, pic: '//i0.hdslb.com/bfs/a.jpg' },
+    });
+    const first = [feed('BV1kept'), feed('BV1manual'), feed('BV1author', 441), feed('BV1ratio', 18, 2), feed('BV1last')];
+    const batches: ReviewBatch[] = [];
+    const slots = adaptHomeRender(node({}, {}, { default: () => first, extra: () => [feed('BV1other')] }),
+      undefined, batch => batches.push(batch)).children;
+    expect(slots.default()).toEqual([first[0], first[4]]);
+    slots.extra();
+    expect(batches).toHaveLength(1);
+    expect(batches[0].order).toEqual(['BV1kept', 'BV1manual', 'BV1author', 'BV1ratio', 'BV1last']);
+    expect(batches[0].hits.map(hit => hit.info.bvid)).toEqual(['BV1manual', 'BV1author', 'BV1ratio']);
+    expect(batches[0].hits[2].info.likes).toBe(2);
+    CONFIG.reviewMode = true;
+    rebuildRules();
+    expect(slots.default()).toBe(first);
+    expect(batches[1]).toEqual(batches[0]);
+    CONFIG.allow.uids.push('441');
+    rebuildRules();
+    slots.default();
+    expect(batches[2].hits.map(hit => hit.info.bvid)).toEqual(['BV1manual', 'BV1ratio']);
+  });
+  it('相邻卡被外部脚本移除或复用时，依靠仍存在的 BV 插回原位', () => {
+    const order = ['BV6', 'BV7', 'BV8', 'BV9', 'BV10'];
+    const cells = new Map([['BV6', 6], ['BV10', 10]]);
+    expect(reviewNeighbor(order, 'BV8', cells)).toEqual({ cell: 10, after: false });
+    cells.set('BV8', 8);
+    expect(reviewNeighbor(order, 'BV7', cells)).toEqual({ cell: 8, after: false });
+    cells.delete('BV10');
+    expect(reviewNeighbor(order, 'BV9', cells)).toEqual({ cell: 8, after: true });
+    expect(reviewNeighbor(order, 'BV0', cells)).toBeNull();
+    expect(reviewNeighbor(order, 'BV8', new Map())).toBeNull();
+  });
   it('原生组件复用对象时按新计数重判，并保持原树顺序', () => {
     CONFIG.block.minLikes = 10; rebuildRules();
     const info = { bvid: 'BV1rescore', title: '同一稿件', stat: { like: 2 } };

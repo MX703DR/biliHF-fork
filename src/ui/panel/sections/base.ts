@@ -15,7 +15,7 @@ export const baseSection: PanelSection = {
       <section class="sec">
         <h3>拦截方式<small>修改自动保存</small></h3>
         ${setting('enabled', '启用拦截', '暂停后保留所有规则。')}
-        ${setting('review', '审查模式', '首页原位恢复卡片并标注原因，其他页面请刷新。')}
+        ${setting('review', '审查模式', '在首页原位显示本脚本拦截的视频和命中原因。其他页面请刷新。')}
       </section>
       <section class="sec">
         <h3>内容过滤</h3>

@@ -6,7 +6,7 @@ import { sourceVerdict } from './video-filter';
 import { recordHomeBlock, resetHomeCounts } from './stats';
 import { logErr } from './logging';
 import { isBilibiliHome } from './page';
-import { pruneHomeReview } from './home-review';
+import { pruneHomeReview, rememberHomeReviewBatch, type ReviewBatch } from './home-review';
 import { completeHomeInfo } from './home-feed';
 import { health } from './health';
 
@@ -38,21 +38,24 @@ const emptyContent = (child: any): boolean => child == null ||
   child.type === Symbol.for('v-cmt') ||
   (child.type === Symbol.for('v-fgt') && Array.isArray(child.children) && child.children.every(emptyContent));
 
-function blocked(item: any): boolean {
+function blocked(item: any, batch?: ReviewBatch): boolean {
   // Vue 可能继续调用上一轮保存的插槽闭包，必须按调用时的模式判定。
-  if (!CONFIG.enabled || CONFIG.reviewMode) return false;
+  if (!CONFIG.enabled || (CONFIG.reviewMode && !batch)) return false;
   const normalized = normFeedItem(item);
   if (!normalized) return false;
   const info = completeHomeInfo(normalized);
+  if (batch && info.bvid) batch.order.push(info.bvid);
   const v = sourceVerdict(info);
   if (!v?.reason) return false;
+  if (batch && info.bvid) batch.hits.push({ info: v.info, cover: item.pic || item.cover });
+  if (CONFIG.reviewMode) return false;
   health.homeGridFiltered = true;
   recordHomeBlock(v.reason, v.info, 'NET');
   return true;
 }
 
 /** 保留哨兵的 DOM、ref 和 IntersectionObserver，不能直接删除它或把它挪到网格之外。 */
-export function adaptHomeRender(tree: any, videoTemplate?: any): any {
+export function adaptHomeRender(tree: any, videoTemplate?: any, onBatch?: (batch: ReviewBatch) => void): any {
   let template = videoTemplate;
   const floorTypes = new Set<any>();
   const discover = (node: any) => {
@@ -66,9 +69,15 @@ export function adaptHomeRender(tree: any, videoTemplate?: any): any {
     if (Array.isArray(node.children)) node.children.forEach(discover);
   };
   // 每棵树只预扫一次，延迟执行的插槽各自预扫，避免每层 children 重走整个子树。
+  let batch: ReviewBatch | undefined;
   const adapt = (root: any) => {
+    // 每个延迟插槽独立记录实际参与排版的稿件。接口池包含未展示的备选，不能用它推断位置。
+    batch = onBatch && CONFIG.enabled ? { order: [], hits: [] } : undefined;
     if (CONFIG.enabled && !CONFIG.reviewMode) discover(root);
-    return visit(root);
+    const result = visit(root);
+    if (batch?.hits.length) onBatch?.(batch);
+    batch = undefined;
+    return result;
   };
   const visit = (node: any): any => {
     if (Array.isArray(node)) return mapChildren(node, visit);
@@ -85,7 +94,7 @@ export function adaptHomeRender(tree: any, videoTemplate?: any): any {
       if (!list.length) return null;
       if (list.length !== p.info.list.length) out = { ...node, props: { ...p, info: { ...p.info, list,
         displayItem: list.includes(p.info.displayItem) ? p.info.displayItem : list[0] } }, dynamicChildren: null, patchFlag: -2 };
-    } else if (p?.info && !isSkeleton(p) && CARD_NAMES.has(componentName(node.type) || '') && blocked(p.info)) return null;
+    } else if (p?.info && !isSkeleton(p) && CARD_NAMES.has(componentName(node.type) || '') && blocked(p.info, batch)) return null;
     if (Array.isArray(out.children)) {
       const children = visit(out.children);
       if (children === out.children) return out;
@@ -142,9 +151,16 @@ export function resetHomeComponentTree(tree: any, generation: number, beforeMoun
 function attachRender(instance: any): void {
   if (!instance || adapters.has(instance) || typeof instance.render !== 'function') return;
   const original = instance.render;
+  const onBatch = (batch: ReviewBatch) => queueMicrotask(() => {
+    if (instance.isUnmounted) return;
+    const root = instance.subTree?.el;
+    if (!(root instanceof HTMLElement)) return;
+    const grid = root.matches('.container') ? root : root.querySelector<HTMLElement>(':scope > .container');
+    if (grid?.isConnected) rememberHomeReviewBatch(grid, batch);
+  });
   instance.render = function (this: any, ...args: any[]) {
     const tree = original.apply(this, args);
-    try { return adaptHomeRender(tree, nativeVideoTemplate); } catch (e) { logErr('首页渲染适配', e); return tree; }
+    try { return adaptHomeRender(tree, nativeVideoTemplate, onBatch); } catch (e) { logErr('首页渲染适配', e); return tree; }
   };
   adapters.add(instance);
 }

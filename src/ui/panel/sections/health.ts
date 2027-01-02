@@ -3,9 +3,20 @@
 // 是拦截层没命中、还是 DOM 层没识别到卡，从而知道该更新脚本而不是以为自己规则写错了。
 import { health, healthNotes, healthReport, healthSummary, likesDataWarning, timingReport } from '../../../health';
 import { CONFIG } from '../../../config';
+import { homeReviewSummary } from '../../../home-review';
+import { isBilibiliHome } from '../../../page';
 import { escapeHtml } from '../../../util';
 import { q } from '../ctx';
 import type { PanelSection } from '../ctx';
+
+// 只读当前页公开标记，不能据此推断其它脚本具体删除了哪张卡。
+function homeTools(): string {
+  if (!isBilibiliHome()) return '';
+  const tools = [];
+  if (typeof unsafeWindow !== 'undefined' && 'bilibiliEvolved' in unsafeWindow) tools.push('Bilibili Evolved');
+  if (document.querySelector('style#defHome')) tools.push('哔哩哔哩屏蔽增强器');
+  return tools.length ? '同时检测到 ' + tools.join('、') + '。审查仅恢复本脚本命中的视频。' : '';
+}
 
 export const healthSection: PanelSection = {
   tab: 'health',
@@ -13,7 +24,8 @@ export const healthSection: PanelSection = {
     const sec = document.createElement('div');
     sec.className = 'sec';
     sec.innerHTML = `<h3>运行自检<button class="act ghost" id="bfb-health-refresh">刷新</button></h3>
-      <div class="metrics"></div><div id="bfb-health-warn" role="status"></div>
+      <div class="metrics"></div><div class="hint" id="bfb-review-summary"></div>
+      <div class="hint" id="bfb-home-tools"></div><div id="bfb-health-warn" role="status"></div>
       <details class="help"><summary>接口与耗时详情</summary>
         <div class="stat" id="bfb-health-sum"></div>
         <div id="bfb-health-timing"></div>
@@ -25,6 +37,11 @@ export const healthSection: PanelSection = {
     const refresh = () => {
       q(sec, '.metrics').innerHTML = `<div>识别卡片<b>${health.cardsSeen}</b></div><div>首屏项目<b>${health.initialItems}</b></div><div>推荐请求<b>${health.feedMatched}</b></div>`;
       sumEl.textContent = healthSummary();
+      for (const [id, text] of [['#bfb-review-summary', homeReviewSummary()], ['#bfb-home-tools', homeTools()]]) {
+        const el = q(sec, id);
+        el.hidden = !text;
+        el.textContent = text;
+      }
       // 耗时采样只在调试模式下记账（见 health.timed）。不开时整块不显示，免得占地方。
       const t = timingReport();
       timeEl.innerHTML = t.length
